@@ -1,21 +1,7 @@
 use std::path::Path;
 use super::lock::with_repo_lock;
 use crate::error::{AppError, AppResult};
-use crate::git::{git, GitOutput, NETWORK_TIMEOUT};
-
-fn apply_ssh_batch_mode(mut cmd: crate::git::runner::Git, repo_path: &Path) -> crate::git::runner::Git {
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
-        let has_config = git(repo_path)
-            .args(["config", "--get", "core.sshCommand"])
-            .output()
-            .map(|o| o.success() && !o.stdout.is_empty())
-            .unwrap_or(false);
-        if !has_config {
-            cmd = cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-        }
-    }
-    cmd
-}
+use crate::git::{apply_ssh_batch_mode, git, GitOutput, NETWORK_TIMEOUT};
 
 pub fn map_network_error(out: &GitOutput, default_msg: &str) -> AppError {
     let stderr = &out.stderr;

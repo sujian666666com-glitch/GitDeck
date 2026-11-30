@@ -1,3 +1,4 @@
+import { validateRefName } from "./branchDialogOptions";
 import type { FileDiff } from "@/lib/diff";
 import { mockError, type MockHandlers } from "@/mock/types";
 import type { BranchFilter, CommitDetail, CommitPage, CommitQuery, CommitSummary, MergeResult, RefLabel, RepoRefs } from "./types";
@@ -65,6 +66,7 @@ interface MockRepo {
   byHash: Map<string, CommitSummary>;
   refs: RepoRefs;
   merges: number;
+  pushedTags: Map<string, string>;
 }
 
 const repositories = new Map<string, MockRepo>();
@@ -76,6 +78,7 @@ function repository(path: string): MockRepo {
       byHash: new Map(initialCommits.map((item) => [item.hash, item])),
       refs: structuredClone(initialRefs),
       merges: 0,
+      pushedTags: new Map(),
     };
     repositories.set(path, repo);
   }
@@ -206,6 +209,26 @@ export const graphMock: MockHandlers = {
   graph_commit_file_diff: ({ path, oldPath }: { path: string; oldPath: string | null }): FileDiff => {
     const binary = path.endsWith(".png");
     return { path, oldPath, binary, truncated: false, patch: binary ? "" : path.endsWith("/sso.ts") ? ADDED_PATCH : SAMPLE_PATCH };
+  },
+
+  tag_remotes: () => ["origin"],
+
+  tag_create: ({ repoPath, hash, name }: { repoPath: string; hash: string; name: string; message: string }) => {
+    const repo = repository(repoPath);
+    const error = validateRefName(name, "标签");
+    if (error) mockError("invalid", error);
+    if (repo.refs.tags.some(tag => tag.name === name)) mockError("invalid", `本地已存在标签 ${name}`);
+    repo.refs.tags.push({ name, hash: resolve(repo, hash) });
+    return null;
+  },
+
+  tag_push: ({ repoPath, name, remote }: { repoPath: string; name: string; remote: string }) => {
+    const repo = repository(repoPath);
+    if (remote !== "origin") mockError("invalid", "请选择已配置的远程仓库");
+    const tag = repo.refs.tags.find(tag => tag.name === name) ?? mockError("notFound", "找不到本地标签");
+    if (repo.pushedTags.has(name) && repo.pushedTags.get(name) !== tag.hash) mockError("invalid", "远程已有不同的同名标签");
+    repo.pushedTags.set(name, tag.hash);
+    return null;
   },
 
   branch_checkout: ({ repoPath, name }: { repoPath: string; name: string }) => checkout(repository(repoPath), name),

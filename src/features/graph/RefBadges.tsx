@@ -139,6 +139,8 @@ function RefDetails({ label, refs, actions, close }: BadgeProps & { label: RefLa
         {into && !label.isCurrent &&
           <RefAction disabled={actions.busy} icon={<GitMerge />} onClick={() => select(() => actions.openMerge(label, into))}>合并到当前分支</RefAction>}
         <RefAction disabled={actions.busy} icon={<Plus />} onClick={() => select(() => actions.openCreate(label.fullName, `${labels[label.kind]} ${label.name}`))}>基于此创建分支…</RefAction>
+        {label.kind === "tag" &&
+          <RefAction disabled={actions.busy} icon={<Cloud />} onClick={() => select(() => actions.openPushTag(label.name))}>推送标签…</RefAction>}
         {label.kind === "local" && !label.isCurrent &&
           <RefAction disabled={actions.busy} danger icon={<Trash2 />} onClick={() => select(() => void actions.remove(label.name))}>删除分支</RefAction>}
       </div>
