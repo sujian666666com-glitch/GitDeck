@@ -13,6 +13,10 @@ const VERBATIM_UNC: &str = r"\\?\UNC\";
 
 /// 把 Windows 扩展路径还原成普通形式；其他平台的路径原样返回。
 pub fn normalize_path_string(raw: &str) -> String {
+    // 普通 Win32 路径会去掉目录名末尾的点和空格，转换后可能指向另一目录。
+    if raw.starts_with(VERBATIM) && raw.split(['\\', '/']).any(|part| part.ends_with([' ', '.'])) {
+        return raw.to_string();
+    }
     if let Some(rest) = strip_prefix_ignore_case(raw, VERBATIM_UNC) {
         // \\?\UNC\server\share\… → \\server\share\…
         let converted = format!(r"\\{rest}");

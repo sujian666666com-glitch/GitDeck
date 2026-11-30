@@ -234,7 +234,8 @@ mod tests {
 
         /// 在临时目录里建一个普通文件夹（返回规范化后的路径，macOS 上 /var 会变成 /private/var）
         fn folder(&self, name: &str) -> PathBuf {
-            let path = self.dir.path().join(name);
+            // Windows 创建末尾带空格的目录时需要扩展路径。
+            let path = fs::canonicalize(self.dir.path()).unwrap().join(name);
             fs::create_dir_all(&path).expect("create folder");
             fs::canonicalize(path).expect("canonicalize folder")
         }
@@ -329,7 +330,7 @@ mod tests {
         assert!(!folder.truncated);
         assert_eq!(folder.name, "root");
         assert_eq!(repo_paths(&folder), vec!["services/auth", "web"]);
-        assert_eq!(folder.repos[0].path, root.join("services/auth").to_string_lossy());
+        assert_eq!(folder.repos[0].path, paths::path_string(&root.join("services").join("auth")));
 
         // 扫描结果不入库，list 重新扫描后一致
         let listed = list(&path).unwrap();
@@ -348,7 +349,7 @@ mod tests {
         assert!(folder.is_repo);
         assert_eq!(folder.name, "solo");
         assert_eq!(repo_paths(&folder), vec!["solo"]);
-        assert_eq!(folder.repos[0].path, repo.to_string_lossy());
+        assert_eq!(folder.repos[0].path, paths::path_string(&repo));
     }
 
     #[test]

@@ -121,6 +121,18 @@ jobs:
         with:
           path: packages
           merge-multiple: true
+      - name: 用客户端内置公钥验证更新包
+        run: |
+          set -euo pipefail
+          if ! command -v minisign >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y minisign
+          fi
+          node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey' | base64 -d > "$RUNNER_TEMP/update.pub"
+          for sig in packages/*.sig; do
+            base64 -d "$sig" > "$RUNNER_TEMP/update.sig"
+            minisign -Vm "${sig%.sig}" -p "$RUNNER_TEMP/update.pub" -x "$RUNNER_TEMP/update.sig"
+          done
       - name: 生成版本清单和校验值
         env:
           VERSION: ${{ needs.gate.outputs.version }}
