@@ -104,12 +104,22 @@ macOS 安装时，打开 DMG，把 GitDeck 拖入「应用程序」，再从那�
 从 0.10.0 起，在「设置 → 软件更新」检查版本，选择「安装并重启」完成升级。客户端从 [latest.json](https://sujian.online/downloads/gitdeck/latest.json) 读取对应平台的更新地址和签名。
 
 <details>
-<summary>发布新版本</summary>
+<summary>从 main 推送标签发布新版本</summary>
 
-1. 同步更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml` 中的版本，使用项目的更新签名私钥设置 `TAURI_SIGNING_PRIVATE_KEY`。
-2. 在 macOS 运行 `pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles app,dmg`，在 Windows x64 运行 `pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles nsis`。
-3. 将 DMG、Windows 安装包及其 `.sig` 放入发布目录。将 Mac 更新包和签名分别命名为 `GitDeck_<版本>_aarch64.app.tar.gz` 和同名的 `.sig` 文件。
-4. 运行 `node scripts/release-manifest.mjs <发布目录> "更新说明" > latest.json`。先发布版本目录下的安装包和签名，验证下载后再原子替换服务器的 `/var/lib/gitdeck-releases/latest.json`。
+将改动合入并推送到 `main`，再为该分支上的提交创建稳定版本标签。例如发布 0.11.0 时运行：
+
+```bash
+git switch main
+git pull --ff-only
+git tag -a v0.11.0 -m "发布 GitDeck 0.11.0"
+git push origin refs/tags/v0.11.0
+```
+
+标签可写成 `v0.11.0`、`0.11.0` 或 `0.11`。流水线从标签生成应用版本，校验该提交已进入远端 `main`，在 macOS Apple Silicon 和 Windows x64 上分别运行 `pnpm check`、打包并签署更新包。服务器逐个核对文件后发布版本目录，再原子替换 `latest.json`。已发布的版本号不可覆盖，修复版使用新标签。
+
+在 GitHub 的 **Actions → 发布 GitDeck** 可查看进度和下载产物。手动选择 `main` 运行并留空输入，会完整演练测试、签名、打包和服务器接收流程，验证使用独立临时目录。
+
+签名密钥和上传凭据分别保存在仅允许 `main` 使用的 `release-signing`、`release-publish` 环境。服务器发布账号通过 SSH 强制运行 `scripts/receive-release.py`，发布根目录为 `/var/lib/gitdeck-releases`。
 
 </details>
 
