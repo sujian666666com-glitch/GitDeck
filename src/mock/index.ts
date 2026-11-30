@@ -8,6 +8,7 @@ import type { MockHandlers } from "./types";
 const shared: MockHandlers = {
   // 浏览器里没有原生目录选择框，返回一个示例路径
   "plugin:dialog|open": () => "/Users/demo/code/tools",
+  settings_check_update: () => null,
 };
 
 /** 在浏览器中用 mock 数据代替 Tauri 后端（仅 `pnpm dev` 且不在 Tauri 中时启用） */
