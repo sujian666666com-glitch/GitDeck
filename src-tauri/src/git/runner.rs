@@ -158,14 +158,12 @@ impl Git {
         }
 
         let mut child = cmd.spawn().map_err(|err| {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                if self.cwd.is_dir() {
-                    AppError::Git {
-                        message: "未找到 git 命令，请先安装 Git 并确保它在 PATH 中".into(),
-                        detail: err.to_string(),
-                    }
-                } else {
-                    AppError::NotFound(format!("目录不存在：{}", self.cwd.display()))
+            if !self.cwd.is_dir() {
+                AppError::NotFound(format!("目录不存在：{}", self.cwd.display()))
+            } else if err.kind() == std::io::ErrorKind::NotFound {
+                AppError::Git {
+                    message: "未找到 git 命令，请先安装 Git 并确保它在 PATH 中".into(),
+                    detail: err.to_string(),
                 }
             } else {
                 AppError::Io(err)

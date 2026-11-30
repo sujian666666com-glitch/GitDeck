@@ -235,11 +235,13 @@ fn rejects_empty_file_diff_path_before_resolving_head() {
 #[test]
 fn reads_root_rename_and_binary_details_and_literal_file_diffs() {
     let repo = TempRepo::new();
-    // The tab exercises numstat framing. The asterisk must be a literal pathspec.
-    let old = "旧目录/old\t*.txt";
-    let new = "新目录/new\t*.txt";
+    // Windows forbids tabs and '*'; a bracket pattern still exercises literal pathspecs.
+    #[cfg(windows)]
+    let (old, new, decoy) = ("旧目录/old [ab].txt", "新目录/new [ab].txt", "旧目录/old a.txt");
+    #[cfg(not(windows))]
+    let (old, new, decoy) = ("旧目录/old\t*.txt", "新目录/new\t*.txt", "旧目录/old\tother.txt");
     repo.write(old, "first\nsecond\nthird\n");
-    repo.write("旧目录/old\tother.txt", "another file\n");
+    repo.write(decoy, "another file\n");
     repo.write("asset.bin", "\0\x01\x02");
     let root = repo.commit_all("root");
     let root_detail = history::commit_detail(repo.path(), &root).unwrap();

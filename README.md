@@ -109,9 +109,8 @@ macOS 安装时，打开 DMG，把 GitDeck 拖入「应用程序」，再从那�
 将改动合入并推送到 `main`，再为该分支上的提交创建稳定版本标签。例如发布 0.11.0 时运行：
 
 ```bash
-git switch main
-git pull --ff-only
-git tag -a v0.11.0 -m "发布 GitDeck 0.11.0"
+git fetch origin main
+git tag -a v0.11.0 origin/main -m "发布 GitDeck 0.11.0"
 git push origin refs/tags/v0.11.0
 ```
 
