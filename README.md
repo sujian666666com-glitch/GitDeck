@@ -97,7 +97,9 @@ pnpm lint:rust   # Rust Clippy 检查 (-D warnings)
 
 ## 安装与更新
 
-[macOS Apple Silicon 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_aarch64.dmg) · [Windows x64 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_x64-setup.exe)
+[macOS Apple Silicon 安装包](https://sujian.online/downloads/gitdeck/0.10.0/macos-r2/GitDeck_0.10.0_aarch64.dmg) · [Windows x64 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_x64-setup.exe)
+
+macOS 安装时，打开 DMG，把 GitDeck 拖入「应用程序」，再从那里启动。当前版本采用本地签名。如果首次启动提示无法验证开发者，确认来源后，在「系统设置 → 隐私与安全性」点「仍要打开」。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
 从 0.10.0 起，在「设置 → 软件更新」检查版本，选择「安装并重启」完成升级。客户端从 [latest.json](https://sujian.online/downloads/gitdeck/latest.json) 读取对应平台的更新地址和签名。
 
