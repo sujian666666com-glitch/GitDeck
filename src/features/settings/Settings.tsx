@@ -4,10 +4,12 @@ import { useState, type KeyboardEvent } from "react";
 import { Button, IconButton } from "@/components/ui/button";
 import { CommitAiSettings } from "./CommitAiSettings";
 import { actions, chord, defaults, label, type Action, type Preferences } from "./preferences";
+import { SoftwareUpdate, useSoftwareUpdate } from "./SoftwareUpdate";
 
 const modes = [["system", "跟随系统"], ["light", "白色"], ["dark", "黑色"]] as const;
 
 export function Settings({ prefs, save }: { prefs: Preferences; save: (prefs: Preferences) => void }) {
+  const update = useSoftwareUpdate();
   const [editing, edit] = useState<Action | null>(null);
   const [error, setError] = useState("");
 
@@ -87,6 +89,7 @@ export function Settings({ prefs, save }: { prefs: Preferences; save: (prefs: Pr
           {editing && !error && <p className="mt-2 text-muted">现在按下新组合，例如 Ctrl + Shift + T，即可保存。</p>}
           {error && <p role="alert" className="mt-2 text-st-deleted">{error}</p>}
           <CommitAiSettings />
+          <SoftwareUpdate {...update} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

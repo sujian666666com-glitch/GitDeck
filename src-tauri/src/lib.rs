@@ -14,6 +14,7 @@ pub mod git;
 pub mod graph;
 pub mod projects;
 pub mod terminal;
+mod updates;
 use tauri::Manager;
 
 pub fn run() {
@@ -27,6 +28,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(terminal::Sessions::default())
         .invoke_handler(tauri::generate_handler![
             // ── 项目管理（projects）──
@@ -61,6 +63,9 @@ pub fn run() {
             changes::commands::remote_push,
             changes::commands::changes_operation_continue,
             changes::commands::changes_operation_abort,
+
+            updates::settings_check_update,
+            updates::settings_install_update,
 
             terminal::terminal_open,
             terminal::terminal_write,

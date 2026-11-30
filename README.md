@@ -59,7 +59,7 @@ GitDeck 采用极简双栏布局：**左侧**管理项目、文件夹与 Git 仓
 ### 环境要求
 
 - **Node.js** 22+ & **pnpm** 10+
-- **Rust** 1.80+
+- **Rust** 1.90+
 - **Git** CLI
 
 ### 常用命令
@@ -90,6 +90,24 @@ pnpm test        # 前端单元测试 (Vitest)
 pnpm test:rust   # Rust 后端单元测试 (cargo test)
 pnpm lint:rust   # Rust Clippy 检查 (-D warnings)
 ```
+
+</details>
+
+---
+
+## 安装与更新
+
+[macOS Apple Silicon 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_aarch64.dmg) · [Windows x64 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_x64-setup.exe)
+
+从 0.10.0 起，在「设置 → 软件更新」检查版本，选择「安装并重启」完成升级。客户端从 [latest.json](https://sujian.online/downloads/gitdeck/latest.json) 读取对应平台的更新地址和签名。
+
+<details>
+<summary>发布新版本</summary>
+
+1. 同步更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml` 中的版本，使用项目的更新签名私钥设置 `TAURI_SIGNING_PRIVATE_KEY`。
+2. 在 macOS 运行 `pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles app,dmg`，在 Windows x64 运行 `pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles nsis`。
+3. 将 DMG、Windows 安装包及其 `.sig` 放入发布目录。将 Mac 更新包和签名分别命名为 `GitDeck_<版本>_aarch64.app.tar.gz` 和同名的 `.sig` 文件。
+4. 运行 `node scripts/release-manifest.mjs <发布目录> "更新说明" > latest.json`。先发布版本目录下的安装包和签名，验证下载后再原子替换服务器的 `/var/lib/gitdeck-releases/latest.json`。
 
 </details>
 
