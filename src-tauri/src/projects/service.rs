@@ -392,7 +392,9 @@ mod tests {
         // 目录名以空格结尾：不能被 trim 成另一个目录
         let with_space = f.folder("repo ");
         let without_space = f.folder("repo");
-        init_repo(&with_space.join("only-in-spaced"));
+        // Git for Windows 无法直接在末尾带空格的路径下 init，先建库再移入。
+        let nested = f.repo("nested");
+        fs::rename(nested, with_space.join("only-in-spaced")).unwrap();
 
         let folder = add_folder(&path, &project.id, with_space.to_str().unwrap()).unwrap();
         assert_eq!(folder.name, "repo ", "文件夹名保留结尾空格");
