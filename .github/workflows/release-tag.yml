@@ -1,0 +1,17 @@
+name: 版本标签
+on:
+  push:
+    tags: ['[0-9]*', 'v[0-9]*']
+permissions:
+  actions: write
+jobs:
+  dispatch:
+    if: github.event.created
+    runs-on: ubuntu-latest
+    steps:
+      - name: 交给 main 上的发布工作流
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f tag="$GITHUB_REF_NAME" -f expected="$GITHUB_SHA"
