@@ -207,28 +207,48 @@ mod tests {
             let marker = uuid::Uuid::new_v4().to_string();
             repo.write("marker.txt", &marker);
             let SpawnedShell {
-                session,
-                mut reader,
+                mut session,
+                reader,
                 child,
             } = spawn(repo.path(), size(80, 24).unwrap()).unwrap();
             let (done, output) = mpsc::channel();
+            let (requested, cursor_query) = mpsc::channel();
             std::thread::spawn(move || {
+                use std::io::{BufRead, BufReader};
+                let mut reader = BufReader::new(reader);
                 let mut bytes = Vec::new();
+                if cfg!(windows) {
+                    while !bytes.ends_with(b"\x1b[6n") {
+                        if reader.read_until(b'n', &mut bytes).unwrap() == 0 { return; }
+                    }
+                    let _ = requested.send(());
+                }
                 let _ = reader.read_to_end(&mut bytes);
                 let _ = done.send(String::from_utf8_lossy(&bytes).into_owned());
             });
+            // ConPTY 启用 INHERIT_CURSOR；正常界面由 xterm 回答初始光标位置查询。
+            if cfg!(windows) {
+                cursor_query.recv_timeout(Duration::from_secs(15)).expect("ConPTY cursor query");
+                session.writer.write_all(b"\x1b[1;1R").unwrap();
+                session.writer.flush().unwrap();
+            }
             sessions.push((session, child, output, marker));
         }
         for (mut session, mut child, output, marker) in sessions {
             session.master.resize(size(90, 30).unwrap()).unwrap();
             let command = if cfg!(windows) {
-                "type marker.txt\r\nexit\r\n"
+                "type marker.txt & exit\r"
             } else {
                 "cat marker.txt; exit\n"
             };
             session.writer.write_all(command.as_bytes()).unwrap();
             session.writer.flush().unwrap();
-            child.wait().unwrap();
+            let (exited, wait) = mpsc::channel();
+            std::thread::spawn(move || { let _ = exited.send(child.wait()); });
+            if wait.recv_timeout(Duration::from_secs(15)).is_err() {
+                let _ = session.killer.kill();
+                panic!("shell did not exit after receiving the exit command");
+            }
             drop(session);
             assert!(output
                 .recv_timeout(Duration::from_secs(12))
