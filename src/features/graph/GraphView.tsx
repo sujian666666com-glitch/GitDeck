@@ -15,6 +15,7 @@ import { CreateBranchDialog, MergeBranchDialog } from "./BranchDialogs";
 import { CommitDrawer } from "./CommitDrawer";
 import { CommitPreview } from "./CommitPreview";
 import { computeGraphLayout, ROW_HEIGHT, VISIBLE_LANES, type GraphRow } from "./layout";
+import { TagDialog } from "./TagDialog";
 import { RefBadges } from "./RefBadges";
 import type { BranchFilter, CommitDetail, CommitSummary, RepoRefs } from "./types";
 import { useCommitHistory } from "./useCommitHistory";
@@ -88,6 +89,10 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 pb-1">
         <h2 className="text-[12px] font-medium text-muted">提交历史</h2>
         <div className="flex min-w-0 items-center gap-1">
+          <IconButton label="为当前提交创建标签" disabled={actions.busy || !history.refs?.head.hash}
+            onClick={() => { if (history.refs?.head.hash) actions.openCreateTag(history.refs.head.hash); }}>
+            <Tag />
+          </IconButton>
           <GraphFilter value={history.filter} refs={history.refs} onChange={history.selectFilter} />
           <IconButton label="刷新提交历史" onClick={history.refresh} disabled={history.loading === "reset"}>
             <RefreshCw className={cn((history.loading === "reset" || history.loading === "refresh") && "animate-spin")} />
@@ -151,6 +156,9 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
           close={closeDrawer}
           select={setSelected}
         />
+      )}
+      {active && (dialog?.kind === "createTag" || dialog?.kind === "pushTag") && (
+        <TagDialog repoPath={repoPath} request={dialog} close={actions.closeDialog} />
       )}
       {active && dialog?.kind === "create" && (
         <CreateBranchDialog
@@ -257,6 +265,7 @@ function CommitRow({ commit, row, laneWidth, top, selected, previewOpen, onPrevi
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <ContextMenuItem icon={<Tag />} disabled={actions.busy} onSelect={() => actions.openCreateTag(commit.hash)}>创建标签…</ContextMenuItem>
         <ContextMenuItem icon={<Plus />} disabled={actions.busy} onSelect={() => actions.openCreate(commit.hash, `提交 ${commit.shortHash}`)}>基于此提交创建分支…</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem icon={<Copy />} onSelect={() => void copyText(commit.hash, "提交哈希")}>复制提交哈希</ContextMenuItem>

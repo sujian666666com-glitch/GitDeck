@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { Tooltip } from "radix-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GraphView } from "./GraphView";
+import { graphApi } from "./api";
 import { graphMock } from "./mock";
 
 function renderGraph(repoPath: string) {
@@ -51,6 +52,27 @@ describe("Git Graph interactions", () => {
     expect(drawer.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.queryByRole("complementary", { name: "提交预览" })).toBeNull();
     expect(invoke.mock.calls.filter(([command]) => command === "graph_commit_detail")).toHaveLength(1);
+  });
+
+  it("在选中的提交创建标签，推送失败时可直接重试", async () => {
+    const invoke = renderGraph("/tag-dialog-test");
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "fix: authentication" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "创建标签…" }));
+    const create = within(await screen.findByRole("dialog", { name: "创建标签" }));
+    expect((create.getByRole("combobox") as HTMLSelectElement).value).toBe("");
+    fireEvent.change(create.getByLabelText("标签名称"), { target: { value: "v1.2.3" } });
+    fireEvent.change(create.getByLabelText("标签说明（可选）"), { target: { value: "发布说明" } });
+    await create.findByRole("option", { name: "origin" });
+    fireEvent.change(create.getByRole("combobox"), { target: { value: "origin" } });
+    const push = vi.spyOn(graphApi, "pushTag").mockRejectedValueOnce(new Error("远程暂不可用"));
+    fireEvent.click(create.getByRole("button", { name: "创建并推送" }));
+    const retry = within(await screen.findByRole("dialog", { name: "推送标签" }));
+    expect((await retry.findByRole("alert")).textContent).toContain("远程暂不可用");
+    expect(invoke).toHaveBeenCalledWith("tag_create", { repoPath: "/tag-dialog-test", hash: expect.stringMatching(/^a6/), name: "v1.2.3", message: "发布说明" });
+    fireEvent.click(retry.getByRole("button", { name: "推送标签" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "推送标签" })).toBeNull());
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "tag_create")).toHaveLength(1);
+    expect(push).toHaveBeenCalledTimes(2);
   });
 
   it("closes the top overlay first, then returns from Diff, then closes the drawer", async () => {

@@ -10,6 +10,12 @@ export const graphApi = {
   commitFileDiff: (repoPath: string, hash: string, path: string, oldPath: string | null) =>
     call<FileDiff>("graph_commit_file_diff", { repoPath, hash, path, oldPath }),
 
+  tagRemotes: (repoPath: string) => call<string[]>("tag_remotes", { repoPath }),
+  createTag: (repoPath: string, hash: string, name: string, message: string) =>
+    call<void>("tag_create", { repoPath, hash, name, message }),
+  pushTag: (repoPath: string, name: string, remote: string) =>
+    call<void>("tag_push", { repoPath, name, remote }),
+
   checkout: (repoPath: string, name: string) => call<void>("branch_checkout", { repoPath, name }),
   checkoutRemote: (repoPath: string, remoteBranch: string, localName: string | null) =>
     call<void>("branch_checkout_remote", { repoPath, remoteBranch, localName }),
