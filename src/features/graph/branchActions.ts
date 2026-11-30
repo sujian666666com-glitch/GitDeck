@@ -6,7 +6,10 @@ import { toAppError } from "@/lib/tauri";
 import { graphApi } from "./api";
 import type { MergeOutcome, RefLabel } from "./types";
 
+export type TagDialogRequest = { kind: "createTag"; hash: string } | { kind: "pushTag"; name: string };
+
 type BranchDialogRequest =
+  | TagDialogRequest
   | { kind: "create"; startPoint: string; from: string }
   | { kind: "merge"; branch: RefLabel; into: string };
 
@@ -44,6 +47,12 @@ export function useBranchActions(repoPath: string) {
     busy,
     dialog,
     closeDialog: () => setDialog(null),
+    openCreateTag: (hash: string) => {
+      if (!pending.current) setDialog({ kind: "createTag", hash });
+    },
+    openPushTag: (name: string) => {
+      if (!pending.current) setDialog({ kind: "pushTag", name });
+    },
     openCreate: (startPoint: string, from: string) => {
       if (!pending.current) setDialog({ kind: "create", startPoint, from });
     },

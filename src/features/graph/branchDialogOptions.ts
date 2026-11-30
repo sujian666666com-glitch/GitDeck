@@ -25,12 +25,16 @@ export function saveBranchPreference(option: Preference, value: boolean, storage
 }
 
 export function validateBranchName(name: string): string | null {
-  if (!name) return "请输入分支名称";
-  if (name.startsWith("-")) return "分支名称不能以 - 开头";
+  return validateRefName(name, "分支");
+}
+
+export function validateRefName(name: string, kind: "分支" | "标签"): string | null {
+  if (!name) return `请输入${kind}名称`;
+  if (name.startsWith("-")) return `${kind}名称不能以 - 开头`;
   if (
-    name === "HEAD" || name.endsWith(".") || name.includes("..") || name.includes("@{") ||
+    (kind === "分支" && name === "HEAD") || name.endsWith(".") || name.includes("..") || name.includes("@{") ||
     /[~^:?*\[\\]/u.test(name) || Array.from(name).some((char) => char <= " " || char === "\u007f") ||
     name.split("/").some((part) => !part || part.startsWith(".") || part.endsWith(".lock"))
-  ) return "分支名称包含 Git 不允许的字符或格式";
+  ) return `${kind}名称包含 Git 不允许的字符或格式`;
   return null;
 }

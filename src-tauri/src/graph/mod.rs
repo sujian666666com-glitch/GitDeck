@@ -7,6 +7,7 @@ pub mod types;
 mod branches;
 mod history;
 mod refs;
+mod tags;
 
 #[cfg(test)]
 mod tests;

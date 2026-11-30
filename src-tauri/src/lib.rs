@@ -49,6 +49,9 @@ pub fn run() {
             graph::commands::branch_create,
             graph::commands::branch_delete,
             graph::commands::branch_merge,
+            graph::commands::tag_remotes,
+            graph::commands::tag_create,
+            graph::commands::tag_push,
 
             // ── Changes 与远程同步（changes）──
             changes::commands::changes_status,

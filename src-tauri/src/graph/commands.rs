@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::types::{CommitDetail, CommitPage, CommitQuery, MergeResult, RepoRefs};
-use super::{branches, history, refs};
+use super::{branches, history, refs, tags};
 use crate::error::{blocking, AppResult};
 use crate::git::FileDiff;
 
@@ -75,4 +75,19 @@ pub async fn branch_delete(repo_path: String, name: String, force: bool) -> AppR
 #[tauri::command]
 pub async fn branch_merge(repo_path: String, name: String, no_ff: bool) -> AppResult<MergeResult> {
     blocking(move || branches::merge(Path::new(&repo_path), &name, no_ff)).await
+}
+
+#[tauri::command]
+pub async fn tag_remotes(repo_path: String) -> AppResult<Vec<String>> {
+    blocking(move || tags::remotes(Path::new(&repo_path))).await
+}
+
+#[tauri::command]
+pub async fn tag_create(repo_path: String, hash: String, name: String, message: String) -> AppResult<()> {
+    blocking(move || tags::create(Path::new(&repo_path), &hash, &name, &message)).await
+}
+
+#[tauri::command]
+pub async fn tag_push(repo_path: String, name: String, remote: String) -> AppResult<()> {
+    blocking(move || tags::push(Path::new(&repo_path), &name, &remote)).await
 }
