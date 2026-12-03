@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  EyeOff,
   FileCheck2,
   FileCode2,
   Minus,
@@ -247,6 +248,20 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
         setIsWriting(false);
         emitRepoChanged(repoPath, "worktree");
       }
+    }
+  };
+
+  const handleIgnoreLocal = async (path: string) => {
+    if (isOperating) return;
+    setIsWriting(true);
+    try {
+      await changesApi.ignoreLocal(repoPath, path);
+      notify.success("已在本地忽略该文件", path);
+    } catch (err) {
+      notify.error(err, "本地忽略失败");
+    } finally {
+      setIsWriting(false);
+      emitRepoChanged(repoPath, "worktree");
     }
   };
 
@@ -612,6 +627,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
                             onToggleDiff={() => toggleDiff(file.path, "unstaged")}
                             onStage={() => handleStage([file.path])}
                             onDiscard={() => handleDiscard([file.path])}
+                            onIgnoreLocal={handleIgnoreLocal}
                             onCopyPath={() => handleCopyPath(file.path)}
                             loadingDiff={false}
                             diffData={null}
@@ -633,6 +649,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
                         onToggleDiff={() => toggleDiff(file.path, "unstaged")}
                         onStage={() => handleStage([file.path])}
                         onDiscard={() => handleDiscard([file.path])}
+                        onIgnoreLocal={handleIgnoreLocal}
                         onCopyPath={() => handleCopyPath(file.path)}
                         loadingDiff={loadingDiff && expandedDiff?.path === file.path}
                         diffData={
@@ -760,6 +777,7 @@ interface FileItemRowProps {
   onStage?: () => void;
   onUnstage?: () => void;
   onDiscard?: () => void;
+  onIgnoreLocal?: (path: string) => void;
   onCopyPath: () => void;
   loadingDiff?: boolean;
   diffData: FileDiff | null;
@@ -776,6 +794,7 @@ function FileItemRow({
   onStage,
   onUnstage,
   onDiscard,
+  onIgnoreLocal,
   onCopyPath,
   loadingDiff,
   diffData,
@@ -867,6 +886,11 @@ function FileItemRow({
           {onUnstage && (
             <ContextMenuItem disabled={disabled} icon={<Minus />} onSelect={onUnstage}>
               取消暂存
+            </ContextMenuItem>
+          )}
+          {onIgnoreLocal && file.kind === "untracked" && !file.path.endsWith("/") && (
+            <ContextMenuItem disabled={disabled} icon={<EyeOff />} onSelect={() => onIgnoreLocal(file.path)}>
+              仅本地忽略
             </ContextMenuItem>
           )}
           {onDiscard && (
