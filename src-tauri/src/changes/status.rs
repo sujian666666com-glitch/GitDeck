@@ -188,12 +188,14 @@ pub fn detect_operation(repo_path: &Path) -> Option<RepoOperation> {
             "CHERRY_PICK_HEAD",
             "--git-path",
             "REVERT_HEAD",
+            "--git-path",
+            "rebase-apply/applying",
         ])
         .run()
         .ok()?;
 
     let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    if lines.len() < 5 {
+    if lines.len() < 6 {
         return None;
     }
 
@@ -206,7 +208,9 @@ pub fn detect_operation(repo_path: &Path) -> Option<RepoOperation> {
         }
     };
 
-    if check_exists(lines[0]) || check_exists(lines[1]) {
+    if check_exists(lines[5]) {
+        Some(RepoOperation::Am)
+    } else if check_exists(lines[0]) || check_exists(lines[1]) {
         Some(RepoOperation::Rebase)
     } else if check_exists(lines[2]) {
         Some(RepoOperation::Merge)

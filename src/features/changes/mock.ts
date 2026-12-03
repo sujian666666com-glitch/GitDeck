@@ -1,3 +1,4 @@
+import { conflictMock, startMockMerge } from "./conflictMock";
 import type { FileDiff } from "@/lib/diff";
 import { mockError, type MockHandlers } from "@/mock/types";
 import type { CommitAiConfig, RepoStatus } from "./types";
@@ -28,6 +29,10 @@ function status(repoPath: string): RepoStatus {
   return initial;
 }
 
+export function mockMergeConflict(repoPath: string, finish: () => void) {
+  startMockMerge(repoPath, status(repoPath), finish);
+}
+
 const MODIFIED_PATCH = (path: string) => `diff --git a/${path} b/${path}
 index 3b18e51..a2c4f0d 100644
 --- a/${path}
@@ -54,12 +59,15 @@ new file mode 100644
 `;
 
 export const changesMock: MockHandlers = {
+  changes_conflict_read: ({ repoPath, path }) => conflictMock.read(repoPath, path),
+  changes_conflict_ask: ({ repoPath, request, config }) => conflictMock.ask(repoPath, request.path, request.instruction, config),
+  changes_conflict_apply: ({ repoPath, path, stamp, resolution }) => conflictMock.apply(repoPath, path, stamp, resolution, status(repoPath)),
   changes_status: ({ repoPath }) => structuredClone(status(repoPath)),
 
   changes_generate_message: ({ repoPath, config }: { repoPath: string; config: CommitAiConfig }) => {
     const repo = status(repoPath);
     if (!config.baseUrl.trim() || !config.model.trim()) {
-      mockError("invalid", "请先在设置的「AI 提交信息」中填写 API 地址和模型名");
+      mockError("invalid", "请先在设置的「AI 提交与冲突解决」中填写 API 地址和模型名");
     }
     const files = repo.staged.length ? repo.staged : repo.unstaged;
     if (!files.length) mockError("invalid", "没有可生成提交信息的更改");
@@ -152,6 +160,6 @@ export const changesMock: MockHandlers = {
     return null;
   },
 
-  changes_operation_continue: () => null,
-  changes_operation_abort: () => null,
+  changes_operation_continue: ({ repoPath }) => conflictMock.finish(repoPath, status(repoPath), false),
+  changes_operation_abort: ({ repoPath }) => conflictMock.finish(repoPath, status(repoPath), true),
 };

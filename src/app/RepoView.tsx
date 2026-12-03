@@ -38,7 +38,7 @@ export function RepoView({ keys }: { keys: Preferences["keys"] }) {
           <GraphView repoPath={selection.repoPath} active={tab === "graph"} />
         </section>
         <section className={cn("absolute inset-0 flex flex-col", tab !== "changes" && "hidden")}>
-          <ChangesView repoPath={selection.repoPath} active={tab === "changes"} />
+          <ChangesView repoPath={selection.repoPath} active={tab === "changes"} showChanges={() => setTab("changes")} />
         </section>
       </div>
     </div>

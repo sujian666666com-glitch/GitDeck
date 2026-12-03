@@ -18,7 +18,7 @@ export interface StatusFile {
   kind: ChangeKind;
 }
 
-export type RepoOperation = "merge" | "rebase" | "cherryPick" | "revert";
+export type RepoOperation = "merge" | "rebase" | "cherryPick" | "revert" | "am";
 
 export interface RepoStatus {
   /** 分离 HEAD 时为 null */
@@ -48,4 +48,22 @@ export interface CommitAiConfig {
   baseUrl: string;
   model: string;
   apiKey: string;
+}
+
+export interface ConflictSide { label: string; exists: boolean; text: string | null }
+export interface ConflictHunk { start: number; end: number; left: string; right: string; base: string | null }
+export interface ConflictFile {
+  stamp: string;
+  left: ConflictSide;
+  right: ConflictSide;
+  working: string | null;
+  hunks: ConflictHunk[];
+  externalOnly: boolean;
+}
+export type ConflictChoice = { kind: "left" } | { kind: "right" } | { kind: "text"; content: string };
+export type Resolution = ConflictChoice | { kind: "hunk"; index: number; content: string };
+export interface ConflictAdvice {
+  question: string;
+  explanation: string;
+  options: Array<ConflictChoice & { label: string }>;
 }

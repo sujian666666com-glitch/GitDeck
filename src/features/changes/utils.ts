@@ -38,6 +38,8 @@ export function getOperationBanner(op: RepoOperation | null): string | null {
       return "正在变基：解决冲突并暂存后继续";
     case "cherryPick":
       return "正在拣选（Cherry-pick）：解决冲突并暂存后提交";
+    case "am":
+      return "正在应用补丁";
     case "revert":
       return "正在还原（Revert）：解决冲突并暂存后提交";
     default:
@@ -102,9 +104,9 @@ export function isCommitDisabled(
   action: CommitAction = "commit",
 ): boolean {
   if (isOperating) return true;
-  if (!status) return true;
+  if (!status || status.conflicted.length > 0) return true;
   // 变基过程中禁止常规 commit 和 amend，必须走继续
-  if (status.operation === "rebase") return true;
+  if (status.operation === "rebase" || status.operation === "am") return true;
 
   if (action === "amend") {
     // 空仓库或合并过程中不允许 amend
@@ -143,3 +145,7 @@ export class SeqTracker {
     return this.currentId;
   }
 }
+
+export const continueLabels: Record<RepoOperation, string> = {
+  am: "继续应用补丁", merge: "完成合并", rebase: "继续变基", cherryPick: "继续拣选", revert: "继续还原",
+};

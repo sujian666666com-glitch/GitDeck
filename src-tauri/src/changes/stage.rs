@@ -11,7 +11,7 @@ pub fn stage_paths(repo_path: &str, paths: &[String]) -> AppResult<()> {
     with_repo_lock(repo_path, || {
         let repo = Path::new(repo_path);
         for chunk in paths.chunks(100) {
-            let mut cmd = git(repo).args(["add", "-A", "--"]);
+            let mut cmd = git(repo).args(["--literal-pathspecs", "add", "-A", "--"]);
             for p in chunk {
                 cmd = cmd.arg(p);
             }

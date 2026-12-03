@@ -81,3 +81,18 @@ pub async fn changes_operation_continue(repo_path: String) -> AppResult<()> {
 pub async fn changes_operation_abort(repo_path: String) -> AppResult<()> {
     blocking(move || operation_abort(&repo_path)).await
 }
+
+#[tauri::command]
+pub async fn changes_conflict_read(repo_path: String, path: String) -> AppResult<super::conflicts::ConflictFile> {
+    blocking(move || super::conflicts::read(std::path::Path::new(&repo_path), &path)).await
+}
+
+#[tauri::command]
+pub async fn changes_conflict_apply(repo_path: String, path: String, stamp: String, resolution: super::conflicts::Resolution) -> AppResult<bool> {
+    blocking(move || super::conflicts::apply(std::path::Path::new(&repo_path), &path, &stamp, resolution)).await
+}
+
+#[tauri::command]
+pub async fn changes_conflict_ask(repo_path: String, request: super::conflicts::AdviceRequest, config: CommitAiConfig) -> AppResult<super::conflicts::Advice> {
+    blocking(move || super::conflicts::ask(std::path::Path::new(&repo_path), request, config)).await
+}

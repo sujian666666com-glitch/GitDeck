@@ -34,6 +34,7 @@ pub enum RepoOperation {
     Rebase,
     CherryPick,
     Revert,
+    Am,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
