@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod commit;
 pub mod diff;
+mod ignore;
 pub mod lock;
 mod message;
 pub mod operation;

@@ -9,6 +9,7 @@ export const changesApi = {
     call<FileDiff>("changes_file_diff", { repoPath, path, staged }),
   stage: (repoPath: string, paths: string[]) => call<void>("changes_stage", { repoPath, paths }),
   unstage: (repoPath: string, paths: string[]) => call<void>("changes_unstage", { repoPath, paths }),
+  ignoreLocal: (repoPath: string, path: string) => call<void>("changes_ignore_local", { repoPath, path }),
   discard: (repoPath: string, paths: string[]) => call<void>("changes_discard", { repoPath, paths }),
   commit: (repoPath: string, message: string, amend: boolean) =>
     call<CommitResult>("changes_commit", { repoPath, message, amend }),
