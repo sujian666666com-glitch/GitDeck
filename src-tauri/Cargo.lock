@@ -1407,7 +1407,10 @@ dependencies = [
 name = "gitdeck"
 version = "0.10.0"
 dependencies = [
+ "futures-util",
  "portable-pty",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
@@ -1417,6 +1420,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "uuid",
  "wait-timeout",
 ]
