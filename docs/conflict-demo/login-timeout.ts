@@ -1,3 +1,3 @@
 export function loginTimeoutSeconds(settings: { timeoutSeconds?: number }) {
-  return 30;
+  return 60;
 }
