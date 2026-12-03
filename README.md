@@ -103,7 +103,7 @@ pnpm lint:rust   # Rust Clippy 检查 (-D warnings)
 
 macOS 安装时，打开 DMG，把 GitDeck 拖入「应用程序」，再从那里启动。当前版本采用本地签名。如果首次启动提示无法验证开发者，确认来源后，在「系统设置 → 隐私与安全性」点「仍要打开」。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
-从 0.10.0 起，在「设置 → 软件更新」检查版本，选择「安装并重启」完成升级。客户端从 [latest.json](https://sujian.online/downloads/gitdeck/latest.json) 读取对应平台的更新地址和签名。
+从 0.10.0 起，在「设置 → 软件更新」检查版本，选择「安装并重启」完成升级。支持分段下载的服务器上，客户端会显示下载进度，中断后重试可复用已接收的数据。客户端从 [latest.json](https://sujian.online/downloads/gitdeck/latest.json) 读取对应平台的更新地址和签名。
 
 <details>
 <summary>从 main 推送标签发布新版本</summary>
