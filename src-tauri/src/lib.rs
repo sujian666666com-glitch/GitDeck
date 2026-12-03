@@ -59,6 +59,7 @@ pub fn run() {
             changes::commands::changes_stage,
             changes::commands::changes_unstage,
             changes::commands::changes_discard,
+            changes::commands::changes_ignore_local,
             changes::commands::changes_commit,
             changes::commands::changes_generate_message,
             changes::commands::remote_fetch,

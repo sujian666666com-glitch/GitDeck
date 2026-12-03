@@ -32,6 +32,11 @@ pub async fn changes_unstage(repo_path: String, paths: Vec<String>) -> AppResult
     blocking(move || unstage_paths(&repo_path, &paths)).await
 }
 
+#[tauri::command]
+pub async fn changes_ignore_local(repo_path: String, path: String) -> AppResult<()> {
+    blocking(move || super::ignore::ignore_local(&repo_path, &path)).await
+}
+
 /// 丢弃工作区修改；未跟踪文件会被删除（调用前由前端确认）
 #[tauri::command]
 pub async fn changes_discard(repo_path: String, paths: Vec<String>) -> AppResult<()> {
