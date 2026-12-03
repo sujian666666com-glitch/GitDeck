@@ -55,6 +55,9 @@ pub fn run() {
 
             // ── Changes 与远程同步（changes）──
             changes::commands::changes_status,
+            changes::commands::changes_conflict_read,
+            changes::commands::changes_conflict_apply,
+            changes::commands::changes_conflict_ask,
             changes::commands::changes_file_diff,
             changes::commands::changes_stage,
             changes::commands::changes_unstage,

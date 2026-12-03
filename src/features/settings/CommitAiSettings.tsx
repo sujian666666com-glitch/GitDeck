@@ -13,9 +13,9 @@ export function CommitAiSettings() {
   const [config, setConfig] = useState(readCommitAiConfig);
   return (
     <details className="mt-4 border-t border-line pt-3">
-      <summary className="cursor-pointer py-1 text-[13px] font-medium">AI 提交信息</summary>
+      <summary className="cursor-pointer py-1 text-[13px] font-medium">AI 提交与冲突解决</summary>
       <p className="my-2 text-xs leading-relaxed text-muted">
-        点击生成时，会将本次变更摘要发送到你配置的 Chat Completions 兼容接口。Key 保存在本机应用数据中。
+        生成提交信息或选择 AI 解决冲突时，会将变更摘要或当前冲突内容发送到此接口。Key 保存在本机应用数据中。
       </p>
       <form className="space-y-2" onSubmit={event => {
         event.preventDefault();
