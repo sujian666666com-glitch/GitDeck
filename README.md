@@ -95,6 +95,8 @@ pnpm lint:rust   # Rust Clippy 检查 (-D warnings)
 
 ---
 
+遇到 Git 冲突时，GitDeck 会弹出处理入口。「手动解决」可逐块对照、编辑并应用结果。「AI 辅助解决」使用设置中的模型，针对当前冲突给出选项，也可以自行填写或跳过。文件的最后一处冲突处理完后自动暂存，完成合并或继续变基由用户确认。
+
 ## 安装与更新
 
 [macOS Apple Silicon 安装包](https://sujian.online/downloads/gitdeck/0.10.0/macos-r2/GitDeck_0.10.0_aarch64.dmg) · [Windows x64 安装包](https://sujian.online/downloads/gitdeck/0.10.0/GitDeck_0.10.0_x64-setup.exe)

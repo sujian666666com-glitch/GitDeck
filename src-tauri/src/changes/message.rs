@@ -1,9 +1,3 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
-
-use serde_json::{json, Value};
-use tauri::Url;
-
 use super::diff::read_patch;
 use super::status::get_repo_status;
 use super::types::{ChangeKind, CommitAiConfig, RepoOperation};
@@ -15,47 +9,9 @@ const PROMPT: &str = include_str!("commit-message-rules.md");
 const TEST_STATUS: &str = "- 测试与验证：未提供测试结果。";
 
 pub fn generate(repo_path: &str, config: CommitAiConfig) -> AppResult<String> {
-    let url = completion_url(&config)?;
     let context = commit_context(repo_path)?;
-    let body = json!({
-        "model": config.model.trim(),
-        "messages": [
-            { "role": "system", "content": PROMPT },
-            { "role": "user", "content": context },
-        ],
-    });
-    let response = request_completion(&url, config.api_key.trim(), &body)?;
+    let response = super::ai::complete(&config, PROMPT, &context)?;
     format_message(&response)
-}
-
-fn completion_url(config: &CommitAiConfig) -> AppResult<Url> {
-    if config.model.trim().is_empty() || config.base_url.trim().is_empty() {
-        return Err(AppError::invalid(
-            "请先在设置的「AI 提交信息」中填写 API 地址和模型名",
-        ));
-    }
-    if config.api_key.trim().chars().any(char::is_control) {
-        return Err(AppError::invalid("API Key 含有无效字符"));
-    }
-    let mut url =
-        Url::parse(config.base_url.trim()).map_err(|_| AppError::invalid("API 地址无效"))?;
-    if !matches!(url.scheme(), "https" | "http")
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(AppError::invalid("请填写 HTTP 或 HTTPS 的 API 基础地址"));
-    }
-    let path = url.path().trim_end_matches('/');
-    let endpoint = if path.ends_with("/chat/completions") {
-        path.to_owned()
-    } else {
-        format!("{path}/chat/completions")
-    };
-    url.set_path(&endpoint);
-    Ok(url)
 }
 
 fn commit_context(repo_path: &str) -> AppResult<String> {
@@ -106,73 +62,6 @@ fn commit_context(repo_path: &str) -> AppResult<String> {
         context.push_str(&patch[..patch.floor_char_boundary((budget - 1).min(patch.len()))]);
     }
     Ok(context)
-}
-
-fn request_completion(url: &Url, key: &str, body: &Value) -> AppResult<String> {
-    // curl 从 stdin 读取配置，密钥和差异不会出现在进程参数中。
-    let mut input = format!("data-raw = {}\n", serde_json::to_string(&body.to_string())?);
-    if !key.is_empty() {
-        let header = serde_json::to_string(&format!("Authorization: Bearer {key}"))?;
-        input.push_str(&format!("header = {header}\n"));
-    }
-    let mut cmd = Command::new("curl");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .args([
-            "--disable",
-            "--silent",
-            "--globoff",
-            "--max-time",
-            "45",
-            "--max-filesize",
-            "1048576",
-            "--header",
-            "Content-Type: application/json",
-            "--write-out",
-            "\n%{http_code}",
-            "--config",
-            "-",
-            "--url",
-            url.as_str(),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| AppError::Config("无法启动系统 curl，请检查是否已安装".into()))?;
-    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        let msg = match output.status.code() {
-            Some(28) => "模型请求超时，请重试",
-            Some(60) => "模型服务证书验证失败",
-            Some(63) => "模型返回的数据过大",
-            _ => "无法连接模型服务，请检查 API 地址和网络",
-        };
-        return Err(AppError::invalid(msg));
-    }
-    written?;
-    let response = String::from_utf8_lossy(&output.stdout);
-    let (body, code) = response
-        .rsplit_once('\n')
-        .ok_or_else(|| AppError::invalid("模型响应格式无效"))?;
-    if !code.starts_with('2') {
-        return Err(AppError::invalid(format!(
-            "模型服务返回 HTTP {code}，请检查 API 地址、模型名和 Key"
-        )));
-    }
-    let json: Value =
-        serde_json::from_str(body).map_err(|_| AppError::invalid("模型服务没有返回有效 JSON"))?;
-    json.pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(String::from)
-        .ok_or_else(|| AppError::invalid("模型没有返回提交信息"))
 }
 
 fn format_message(text: &str) -> AppResult<String> {
@@ -248,8 +137,9 @@ fn format_message(text: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use crate::git::testutil::TempRepo;
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::thread;
     use std::time::Duration;

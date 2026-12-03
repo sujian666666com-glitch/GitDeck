@@ -1,3 +1,4 @@
+import { mockMergeConflict } from "@/features/changes/mock";
 import { validateRefName } from "./branchDialogOptions";
 import type { FileDiff } from "@/lib/diff";
 import { mockError, type MockHandlers } from "@/mock/types";
@@ -267,10 +268,17 @@ export const graphMock: MockHandlers = {
       repo.refs.head.hash = branch.hash = target;
       return { outcome: "fastForward", message: "已快进合并" };
     }
-    const merge = commit(`cafe${(++repo.merges).toString(16).padStart(8, "0")}`, [branch.hash, target], `Merge ${name}`, 0);
-    repo.ordered.unshift(merge);
-    repo.byHash.set(merge.hash, merge);
-    repo.refs.head.hash = branch.hash = merge.hash;
+    const finish = () => {
+      const merge = commit(`cafe${(++repo.merges).toString(16).padStart(8, "0")}`, [branch.hash, target], `Merge ${name}`, 0);
+      repo.ordered.unshift(merge);
+      repo.byHash.set(merge.hash, merge);
+      repo.refs.head.hash = branch.hash = merge.hash;
+    };
+    if (name === "refs/remotes/origin/docs/sso") {
+      mockMergeConflict(repoPath, finish);
+      return { outcome: "conflicts", message: "合并产生冲突" };
+    }
+    finish();
     return { outcome: "merged", message: "合并完成" };
   },
 };

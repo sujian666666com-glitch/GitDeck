@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
-  Check,
+  GitMerge,
   ChevronDown,
   Copy,
   EyeOff,
@@ -31,10 +31,12 @@ import {
 import { CountBadge } from "@/components/ui/pill";
 import { notify } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
+import { ConflictFlow, type ConflictSession } from "./ConflictFlow";
 import { changesApi } from "@/features/changes/api";
 import { readCommitAiConfig } from "@/features/settings/commitAiConfig";
 import type { ChangeKind, RepoStatus, StatusFile } from "@/features/changes/types";
 import {
+  continueLabels,
   getBadgeInfo,
   getDiscardConfirmOptions,
   getOperationBanner,
@@ -53,11 +55,14 @@ export interface ChangesViewProps {
   repoPath: string;
   /** 当前是否为可见 Tab */
   active: boolean;
+  showChanges: () => void;
 }
 
-export function ChangesView({ repoPath, active }: ChangesViewProps) {
+export function ChangesView({ repoPath, active, showChanges }: ChangesViewProps) {
   const [status, setStatus] = useState<RepoStatus | null>(null);
   const [statusError, setStatusError] = useState<AppError | null>(null);
+  const [session, setSession] = useState<ConflictSession | null>(null);
+  const notified = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   // 统一写操作互斥状态 (G7, S1)
@@ -68,7 +73,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
   // Diff 展开状态（手风琴：同一时刻最多展开一个，记录所属分区 S2）
   const [expandedDiff, setExpandedDiff] = useState<{
     path: string;
-    section: "staged" | "unstaged" | "conflicted";
+    section: "staged" | "unstaged";
   } | null>(null);
   const [diffData, setDiffData] = useState<FileDiff | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -112,11 +117,10 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
 
   // 初次加载与活跃轮询（每 10 秒轻量刷新一次）
   useEffect(() => {
-    if (!active) return;
-    setLoading(true);
+    setLoading(active);
     void loadStatus();
     const timer = setInterval(() => {
-      void loadStatus();
+      if (document.visibilityState === "visible") void loadStatus();
     }, 10000);
     return () => clearInterval(timer);
   }, [loadStatus, active]);
@@ -128,18 +132,28 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
     }
   });
 
+  useEffect(() => {
+    if (!status) return;
+    if (!status.conflicted.length) { notified.current = null; return; }
+    const episode = `${status.operation ?? "worktree"}:${status.headHash}`;
+    if (notified.current === episode) return;
+    notified.current = episode;
+    setSession(open => open ?? { mode: null, paths: status.conflicted.map(file => file.path) });
+  }, [status]);
+
+  function openConflicts(path?: string) {
+    if (!status) return;
+    const paths = status.conflicted.map(file => file.path);
+    setSession({ mode: null, paths: path ? [path, ...paths.filter(p => p !== path)] : paths });
+  }
+
   // 当 status 变化时，根据分区与文件签名精准判断 Diff 刷新或关闭 (S2)
   const expandedRef = useRef(expandedDiff);
   expandedRef.current = expandedDiff;
   useEffect(() => {
     if (!status || !expandedRef.current) return;
     const { path, section } = expandedRef.current;
-    const list =
-      section === "staged"
-        ? status.staged
-        : section === "unstaged"
-          ? status.unstaged
-          : status.conflicted;
+    const list = section === "staged" ? status.staged : status.unstaged;
     const file = list.find((f) => f.path === path);
     if (!file) {
       diffReqId.current++;
@@ -168,7 +182,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
   }, [status, repoPath]);
 
   // 点击展开 / 收起 Diff（带自增序号防乱序错配 S2）
-  const toggleDiff = async (path: string, section: "staged" | "unstaged" | "conflicted") => {
+  const toggleDiff = async (path: string, section: "staged" | "unstaged") => {
     if (expandedDiff?.path === path && expandedDiff?.section === section) {
       diffReqId.current++;
       setExpandedDiff(null);
@@ -184,12 +198,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
       const diff = await changesApi.fileDiff(repoPath, path, section === "staged");
       if (id === diffReqId.current) {
         setDiffData(diff);
-        const list =
-          section === "staged"
-            ? status?.staged
-            : section === "unstaged"
-              ? status?.unstaged
-              : status?.conflicted;
+        const list = section === "staged" ? status?.staged : status?.unstaged;
         const f = list?.find((item) => item.path === path);
         lastDiffSigRef.current = f ? `${f.kind}:${f.oldPath ?? ""}` : "";
       }
@@ -283,7 +292,10 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
       await changesApi.operationContinue(repoPath);
       notify.success("已成功继续当前操作");
     } catch (err) {
-      notify.error(err, "继续操作失败");
+      const latest = await changesApi.status(repoPath).catch(() => null);
+      if (latest?.conflicted.length) {
+        setSession({ mode: null, paths: latest.conflicted.map(file => file.path) });
+      } else notify.error(err, "继续操作失败");
     } finally {
       setIsWriting(false);
       emitRepoChanged(repoPath, "all");
@@ -296,7 +308,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
     const ok = await confirmDialog({
       danger: true,
       title: "中止当前操作？",
-      description: "将放弃当前合并/变基并恢复到操作前状态，无法撤销。",
+      description: "将中止当前 Git 操作，并放弃这次操作中的冲突处理结果。",
       confirmText: "中止",
     });
     if (!ok) return;
@@ -370,7 +382,9 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
   const unstagedCount = status?.unstaged.length ?? 0;
   const conflictedCount = status?.conflicted.length ?? 0;
   const totalCount = stagedCount + unstagedCount + conflictedCount;
-  const canGenerate = !isOperating && conflictedCount === 0 && totalCount > 0 && status?.operation !== "rebase";
+  const sequencing = status?.operation === "rebase" || status?.operation === "am";
+  const continueHint = sequencing ? `请在上方使用「${continueLabels[status.operation!]}」` : "";
+  const canGenerate = !isOperating && conflictedCount === 0 && totalCount > 0 && !sequencing;
 
   async function generateMessage() {
     if (!canGenerate) return;
@@ -426,6 +440,8 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {session && <ConflictFlow repoPath={repoPath} session={session} operation={status?.operation ?? null}
+        close={() => setSession(null)} start={showChanges} resume={handleContinue} />}
       {/* 无法识别 UTF-8 的路径警告 (G6) */}
       {status && status.unreadablePaths > 0 && (
         <div className="mb-2 flex shrink-0 items-center gap-2 rounded-lg bg-st-conflict-bg px-3 py-2 text-[12px] font-medium text-st-conflict">
@@ -445,11 +461,11 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
             <Button
               size="sm"
               variant="outline"
-              disabled={isOperating}
+              disabled={isOperating || conflictedCount > 0}
               onClick={handleContinue}
               className="h-6 px-2 text-[11px]"
             >
-              继续
+              {status?.operation && continueLabels[status.operation]}
             </Button>
             <Button
               size="sm"
@@ -473,8 +489,8 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
         ) : totalCount === 0 ? (
           <EmptyState
             icon={<FileCheck2 className="size-8" />}
-            title="没有需要提交的更改"
-            description="工作区干净，所有修改均已提交。"
+            title={status?.operation ? "当前操作等待继续" : "没有需要提交的更改"}
+            description={status?.operation ? `点击「${continueLabels[status.operation]}」继续。` : "工作区干净，所有修改均已提交。"}
             className="py-16"
           />
         ) : (
@@ -483,20 +499,9 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
             {conflictedCount > 0 && (
               <section>
                 <div className="group flex h-8 items-center justify-between px-2">
-                  <span className="text-[14px] font-semibold text-ink">合并冲突</span>
+                  <span className="text-[14px] font-semibold text-ink">文件冲突</span>
                   <div className="flex items-center gap-1.5">
-                    {/* 批量操作在徽标左侧，支持键盘 focus (L1, 9) */}
-                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-1">
-                      <IconButton
-                        label="全部标记为已解决"
-                        size="sm"
-                        disabled={isOperating}
-                        onClick={() => handleStage(status!.conflicted.map((f) => f.path))}
-                      >
-                        <Check />
-                      </IconButton>
-                    </div>
-                    {/* 最右侧计数徽标 (9) */}
+                    <Button size="sm" variant="outline" disabled={isOperating} onClick={() => openConflicts()}>解决冲突</Button>
                     <CountBadge>{conflictedCount}</CountBadge>
                   </div>
                 </div>
@@ -506,18 +511,11 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
                       key={`conflicted-${file.path}`}
                       file={file}
                       disabled={isOperating}
-                      isExpanded={
-                        expandedDiff?.path === file.path && expandedDiff.section === "conflicted"
-                      }
-                      onToggleDiff={() => toggleDiff(file.path, "conflicted")}
-                      onStage={() => handleStage([file.path])}
+                      isExpanded={false}
+                      onToggleDiff={() => openConflicts(file.path)}
+                      onResolve={() => openConflicts(file.path)}
                       onCopyPath={() => handleCopyPath(file.path)}
-                      loadingDiff={loadingDiff && expandedDiff?.path === file.path}
-                      diffData={
-                        expandedDiff?.path === file.path && expandedDiff.section === "conflicted"
-                          ? diffData
-                          : null
-                      }
+                      diffData={null}
                     />
                   ))}
                 </div>
@@ -672,7 +670,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
         <div className="relative">
           <textarea
             value={commitMsg}
-            disabled={isWriting || status?.operation === "rebase"}
+            disabled={isWriting || sequencing}
             onChange={(e) => setCommitMsg(e.target.value)}
             onKeyDown={(e) => {
               if (isModKey(e) && e.key === "Enter") {
@@ -681,8 +679,8 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
               }
             }}
             placeholder={
-              status?.operation === "rebase"
-                ? "正在变基，请在上方使用「继续」完成变基..."
+              sequencing
+                ? continueHint
                 : "提交信息..."
             }
             rows={Math.min(8, Math.max(3, commitMsg.split("\n").length))}
@@ -699,8 +697,8 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
           {/* 主按钮固定为「提交」，悬停提示智能提交说明 (S1, L14) */}
           <Tip
             content={
-              status?.operation === "rebase"
-                ? "正在变基，请使用「继续」完成变基"
+              sequencing
+                ? continueHint
                 : status?.staged.length === 0 && (status?.unstaged.length ?? 0) > 0
                   ? "暂存区为空，将自动暂存全部更改并提交"
                   : ""
@@ -724,7 +722,7 @@ export function ChangesView({ repoPath, active }: ChangesViewProps) {
             <MenuTrigger asChild>
               <button
                 type="button"
-                disabled={isOperating || status?.operation === "rebase"}
+                disabled={isOperating || sequencing}
                 aria-label="更多提交选项"
                 className={cn(
                   "inline-flex size-10 shrink-0 items-center justify-center rounded-card border border-line-strong bg-surface text-ink transition-colors",
@@ -774,6 +772,7 @@ interface FileItemRowProps {
   disabled: boolean;
   isExpanded: boolean;
   onToggleDiff: () => void;
+  onResolve?: () => void;
   onStage?: () => void;
   onUnstage?: () => void;
   onDiscard?: () => void;
@@ -791,6 +790,7 @@ function FileItemRow({
   disabled,
   isExpanded,
   onToggleDiff,
+  onResolve,
   onStage,
   onUnstage,
   onDiscard,
@@ -800,6 +800,8 @@ function FileItemRow({
   diffData,
 }: FileItemRowProps) {
   const { dir, name } = splitPath(file.path);
+  const fileAction = onResolve ?? onStage;
+  const actionLabel = onResolve ? "解决此文件的冲突" : "暂存更改";
 
   return (
     <div className="flex flex-col">
@@ -840,17 +842,17 @@ function FileItemRow({
                   <Undo2 />
                 </IconButton>
               )}
-              {onStage && (
+              {fileAction && (
                 <IconButton
-                  label={file.kind === "conflicted" ? "标记为已解决" : "暂存更改"}
+                  label={actionLabel}
                   size="sm"
                   disabled={disabled}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onStage();
+                    fileAction();
                   }}
                 >
-                  {file.kind === "conflicted" ? <Check /> : <Plus />}
+                  {onResolve ? <GitMerge /> : <Plus />}
                 </IconButton>
               )}
               {onUnstage && (
@@ -874,13 +876,13 @@ function FileItemRow({
         </ContextMenuTrigger>
 
         <ContextMenuContent>
-          {onStage && (
+          {fileAction && (
             <ContextMenuItem
               disabled={disabled}
-              icon={file.kind === "conflicted" ? <Check /> : <Plus />}
-              onSelect={onStage}
+              icon={onResolve ? <GitMerge /> : <Plus />}
+              onSelect={fileAction}
             >
-              {file.kind === "conflicted" ? "标记为已解决" : "暂存更改"}
+              {actionLabel}
             </ContextMenuItem>
           )}
           {onUnstage && (

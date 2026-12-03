@@ -17,8 +17,17 @@ pub fn create_commit(repo_path: &str, message: &str, amend: bool) -> AppResult<C
         if status.operation == Some(RepoOperation::Rebase) {
             return Err(AppError::invalid("正在变基，请使用『继续』完成变基"));
         }
+        if status.operation == Some(RepoOperation::Am) {
+            return Err(AppError::invalid("正在应用补丁，请使用「继续应用补丁」"));
+        }
         if status.operation == Some(RepoOperation::Merge) && amend {
             return Err(AppError::invalid("合并进行中无法修改提交（amend）"));
+        }
+
+        if !status.conflicted.is_empty()
+            || (status.unreadable_paths > 0 && !git(repo).args(["ls-files", "-u", "-z"]).run_bytes()?.is_empty())
+        {
+            return Err(AppError::invalid("请先解决冲突后再提交"));
         }
 
         if amend {
