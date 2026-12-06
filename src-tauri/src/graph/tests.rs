@@ -10,6 +10,7 @@ fn page(repo: &TempRepo, filter: BranchFilter, skip: u32, limit: u32) -> CommitP
             filter,
             skip,
             limit,
+            omit_refs: false,
         },
     )
     .unwrap()
@@ -136,6 +137,7 @@ fn paginates_and_filters_refs_without_including_stash() {
             },
             skip: 0,
             limit: 10,
+            omit_refs: false,
         },
     )
     .unwrap_err();
@@ -448,4 +450,156 @@ fn leaves_merge_conflicts_for_changes_to_resolve() {
     assert!(repo.git(&["ls-files", "-u"]).contains("conflict.txt"));
     let error = branches::merge(repo.path(), "topic", true).unwrap_err();
     assert!(error.to_string().contains("请先在 Changes 中解决冲突"));
+}
+
+#[test]
+fn omit_refs_defaults_false_and_skips_ref_labels_including_detached_head() {
+    let default_query: CommitQuery =
+        serde_json::from_str(r#"{"filter":{"kind":"all"},"skip":0,"limit":10}"#).unwrap();
+    assert!(!default_query.omit_refs);
+    let omit_query: CommitQuery =
+        serde_json::from_str(r#"{"filter":{"kind":"all"},"skip":0,"limit":10,"omitRefs":true}"#)
+            .unwrap();
+    assert!(omit_query.omit_refs);
+
+    let repo = TempRepo::new();
+    let root = repo.commit_all("root");
+    repo.git(&["tag", "v1.0.0", &root]);
+    repo.git(&["switch", "--detach", &root]);
+    let detached = repo.commit_all("detached");
+
+    let with_refs = history::commits(
+        repo.path(),
+        CommitQuery {
+            filter: BranchFilter::All,
+            skip: 0,
+            limit: 10,
+            omit_refs: false,
+        },
+    )
+    .unwrap();
+    let without_refs = history::commits(
+        repo.path(),
+        CommitQuery {
+            filter: BranchFilter::All,
+            skip: 0,
+            limit: 10,
+            omit_refs: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(with_refs.has_more, without_refs.has_more);
+    assert_eq!(
+        with_refs
+            .commits
+            .iter()
+            .map(|c| c.hash.as_str())
+            .collect::<Vec<_>>(),
+        vec![detached.as_str(), root.as_str()]
+    );
+    assert_eq!(
+        without_refs
+            .commits
+            .iter()
+            .map(|c| c.hash.as_str())
+            .collect::<Vec<_>>(),
+        vec![detached.as_str(), root.as_str()]
+    );
+    assert!(!with_refs.commits[0].refs.is_empty());
+    assert!(without_refs.commits.iter().all(|c| c.refs.is_empty()));
+}
+
+#[test]
+fn parses_combined_raw_and_numstat_with_renames_copies_binary_and_special_names() {
+    let empty = history::parse_raw_and_numstat("").unwrap();
+    assert!(empty.is_empty());
+
+    let output = concat!(
+        ":000000 100644 0000000 1111111 A\0dir/tab\tname.txt\0",
+        ":100644 100644 1111111 2222222 R085\0old name.txt\0new\nname.txt\0",
+        ":100644 100644 1111111 3333333 C100\0src.txt\0copy.txt\0",
+        ":000000 100644 0000000 4444444 A\0bin.dat\0",
+        ":120000 100644 5555555 6666666 T\0link\0",
+        "12\t0\tdir/tab\tname.txt\0",
+        "4\t2\t\0old name.txt\0new\nname.txt\0",
+        "0\t0\t\0src.txt\0copy.txt\0",
+        "-\t-\tbin.dat\0",
+        "1\t1\tlink\0",
+    );
+    let files = history::parse_raw_and_numstat(output).unwrap();
+    assert_eq!(files.len(), 5);
+    assert_eq!(files[0].path, "dir/tab\tname.txt");
+    assert_eq!(
+        (files[0].kind, files[0].old_path.as_deref(), files[0].additions, files[0].deletions),
+        (FileChangeKind::Added, None, Some(12), Some(0))
+    );
+    assert_eq!(files[1].path, "new\nname.txt");
+    assert_eq!(
+        (files[1].kind, files[1].old_path.as_deref(), files[1].additions, files[1].deletions),
+        (FileChangeKind::Renamed, Some("old name.txt"), Some(4), Some(2))
+    );
+    assert_eq!(files[2].path, "copy.txt");
+    assert_eq!(
+        (files[2].kind, files[2].old_path.as_deref(), files[2].additions, files[2].deletions),
+        (FileChangeKind::Copied, Some("src.txt"), Some(0), Some(0))
+    );
+    assert_eq!(files[3].path, "bin.dat");
+    assert_eq!(
+        (files[3].kind, files[3].additions, files[3].deletions),
+        (FileChangeKind::Added, None, None)
+    );
+    assert_eq!(files[4].path, "link");
+    assert_eq!(
+        (files[4].kind, files[4].additions, files[4].deletions),
+        (FileChangeKind::TypeChanged, Some(1), Some(1))
+    );
+}
+
+#[test]
+fn validates_and_maps_missing_revisions_for_detail_and_file_diff() {
+    let repo = TempRepo::new();
+    assert!(matches!(
+        history::commit_detail(repo.path(), "HEAD"),
+        Err(AppError::NotFound(_))
+    ));
+    let root = repo.commit_all("root");
+    let tree = repo.git(&["rev-parse", "HEAD^{tree}"]).trim().to_owned();
+
+    for bad in ["", "--all", "^HEAD", "HEAD~1..HEAD"] {
+        assert!(matches!(
+            history::commit_detail(repo.path(), bad),
+            Err(AppError::Invalid(_))
+        ));
+        assert!(matches!(
+            history::commit_file_diff(repo.path(), bad, "a.txt".into(), None),
+            Err(AppError::Invalid(_))
+        ));
+    }
+    for missing in ["nonexistent", tree.as_str()] {
+        assert!(matches!(
+            history::commit_detail(repo.path(), missing),
+            Err(AppError::NotFound(_))
+        ));
+        assert!(matches!(
+            history::commit_file_diff(repo.path(), missing, "a.txt".into(), None),
+            Err(AppError::NotFound(_))
+        ));
+    }
+    assert_eq!(history::commit_detail(repo.path(), &root).unwrap().summary.hash, root);
+}
+
+#[test]
+fn truncates_huge_commit_file_diff_with_stdout_limit() {
+    let repo = TempRepo::new();
+    let line = "0123456789abcdef0123456789abcdef\n";
+    let huge = line.repeat((crate::git::diff::MAX_PATCH_BYTES / line.len()) + 500);
+    repo.write("huge.txt", &huge);
+    let commit = repo.commit_all("huge");
+
+    let diff = history::commit_file_diff(repo.path(), &commit, "huge.txt".into(), None).unwrap();
+    assert!(!diff.binary);
+    assert!(diff.truncated);
+    assert!(diff.patch.len() <= crate::git::diff::MAX_PATCH_BYTES);
+    assert!(diff.patch.ends_with('\n'));
 }

@@ -63,6 +63,8 @@ pub struct CommitQuery {
     pub filter: BranchFilter,
     pub skip: u32,
     pub limit: u32,
+    #[serde(default)]
+    pub omit_refs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

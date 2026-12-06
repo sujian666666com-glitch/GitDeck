@@ -120,6 +120,9 @@ function tips(repo: MockRepo, filter: BranchFilter): string[] {
 
 function labelled(repo: MockRepo, commit: CommitSummary): CommitSummary {
   const refs: RefLabel[] = [];
+  if (repo.refs.head.detached && repo.refs.head.hash === commit.hash) {
+    refs.push({ name: "HEAD", fullName: "HEAD", kind: "head", isCurrent: true });
+  }
   for (const branch of repo.refs.locals) {
     if (branch.hash !== commit.hash) continue;
     const label = { name: branch.name, fullName: `refs/heads/${branch.name}`, kind: "local" as const, isCurrent: branch.isCurrent };
@@ -177,8 +180,9 @@ export const graphMock: MockHandlers = {
     const repo = repository(repoPath);
     const hashes = reachable(repo, tips(repo, query.filter));
     const matching = repo.ordered.filter((commit) => hashes.has(commit.hash));
+    const slice = matching.slice(query.skip, query.skip + query.limit);
     return {
-      commits: matching.slice(query.skip, query.skip + query.limit).map((commit) => labelled(repo, commit)),
+      commits: query.omitRefs ? slice.map((commit) => ({ ...commit, refs: [] })) : slice.map((commit) => labelled(repo, commit)),
       hasMore: query.skip + query.limit < matching.length,
     };
   },
@@ -189,7 +193,8 @@ export const graphMock: MockHandlers = {
     const repo = repository(repoPath);
     const commit = repo.byHash.get(hash) ?? mockError("notFound", "找不到提交");
     return {
-      ...labelled(repo, commit),
+      ...commit,
+      refs: [],
       body: commit.subject === "feat: add login" ? [
         "change-id: add-sso-login",
         "",
