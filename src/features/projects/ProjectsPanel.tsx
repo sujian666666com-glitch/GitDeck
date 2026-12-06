@@ -335,7 +335,7 @@ function FolderRow({
       key: "rescan",
       label: "重新扫描",
       icon: <RefreshCw />,
-      onSelect: () => void projects.rescan(),
+      onSelect: () => void projects.rescanFolder(project, folder),
     },
     { type: "separator" },
     {

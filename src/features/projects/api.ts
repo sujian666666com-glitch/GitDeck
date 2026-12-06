@@ -9,4 +9,6 @@ export const projectsApi = {
   remove: (projectId: string) => call<void>("projects_delete", { projectId }),
   addFolder: (projectId: string, path: string) => call<FolderNode>("projects_add_folder", { projectId, path }),
   removeFolder: (projectId: string, folderId: string) => call<void>("projects_remove_folder", { projectId, folderId }),
+  rescanFolder: (projectId: string, folderId: string) =>
+    call<FolderNode>("projects_rescan_folder", { projectId, folderId }),
 };

@@ -100,6 +100,43 @@ describe("projectsMock", () => {
     );
   });
 
+  it("重命名项目返回空文件夹列表且保留原有文件夹", () => {
+    const project = call<ProjectNode>("projects_create", { name: "Before" });
+    call<FolderNode>("projects_add_folder", {
+      projectId: project.id,
+      path: "/Users/demo/code/apps",
+    });
+
+    const renamed = call<ProjectNode>("projects_rename", { projectId: project.id, name: "  After  " });
+    expect(renamed).toEqual({ id: project.id, name: "After", folders: [] });
+
+    const listed = call<ProjectNode[]>("projects_list", {}).find((item) => item.id === project.id);
+    expect(listed?.name).toBe("After");
+    expect(listed?.folders).toHaveLength(1);
+  });
+
+  it("单目录重新扫描返回该文件夹节点，不存在时返回 notFound", async () => {
+    const project = call<ProjectNode>("projects_create", { name: "Rescan" });
+    const folder = call<FolderNode>("projects_add_folder", {
+      projectId: project.id,
+      path: "/Users/demo/code/website",
+    });
+
+    const rescanned = call<FolderNode>("projects_rescan_folder", { projectId: project.id, folderId: folder.id });
+    expect(rescanned).toEqual(folder);
+
+    await expectError(
+      () => call("projects_rescan_folder", { projectId: "nope", folderId: folder.id }),
+      "notFound",
+      "项目不存在",
+    );
+    await expectError(
+      () => call("projects_rescan_folder", { projectId: project.id, folderId: "nope" }),
+      "notFound",
+      "文件夹不存在",
+    );
+  });
+
   it("移除文件夹与删除项目", () => {
     const project = call<ProjectNode>("projects_create", { name: "R" });
     const folder = call<FolderNode>("projects_add_folder", {

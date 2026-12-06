@@ -59,3 +59,14 @@ pub async fn projects_remove_folder(app: AppHandle, project_id: String, folder_i
     let path = config_path(&app)?;
     blocking(move || service::remove_folder(&path, &project_id, &folder_id)).await
 }
+
+/// 重新扫描指定项目下的单个文件夹
+#[tauri::command]
+pub async fn projects_rescan_folder(
+    app: AppHandle,
+    project_id: String,
+    folder_id: String,
+) -> AppResult<FolderNode> {
+    let path = config_path(&app)?;
+    blocking(move || service::rescan_folder(&path, &project_id, &folder_id)).await
+}
