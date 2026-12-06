@@ -35,9 +35,17 @@ impl FileDiff {
 }
 
 fn is_binary_patch(text: &str) -> bool {
-    text.lines().any(|line| {
-        (line.starts_with("Binary files ") && line.ends_with(" differ")) || line == "GIT binary patch"
-    })
+    for line in text.lines() {
+        if line.starts_with("@@ ") {
+            return false;
+        }
+        if (line.starts_with("Binary files ") && line.ends_with(" differ"))
+            || line == "GIT binary patch"
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn truncate_at_line(text: &str, max: usize) -> (&str, bool) {
@@ -77,6 +85,18 @@ mod tests {
     fn content_line_mentioning_binary_is_not_binary() {
         let raw = "@@ -1 +1 @@\n-Binary files a and b differ\n+x\n";
         assert!(!FileDiff::from_patch("a", None, raw.as_bytes()).binary);
+    }
+
+    #[test]
+    fn detects_git_binary_patch_and_stops_scanning_at_hunk_header() {
+        let bin = b"diff --git a/a.bin b/a.bin\nGIT binary patch\nliteral 0\n";
+        assert!(FileDiff::from_patch("a.bin", None, bin).binary);
+
+        let text_with_marker_after_hunk =
+            "diff --git a/a.txt b/a.txt\n@@ -1,2 +1,2 @@\nGIT binary patch\nBinary files a and b differ\n";
+        let diff = FileDiff::from_patch("a.txt", None, text_with_marker_after_hunk.as_bytes());
+        assert!(!diff.binary);
+        assert_eq!(diff.patch, text_with_marker_after_hunk);
     }
 
     #[test]
