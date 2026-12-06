@@ -1,10 +1,11 @@
 import type { Channel } from "@tauri-apps/api/core";
 import type { MockHandlers } from "@/mock/types";
 import type { TerminalEvent } from "./api";
+import { encodeBase64 } from "./codec";
 
 const sessions = new Map<string, { path: string; channel: Channel<TerminalEvent>; input: string }>();
 function output(channel: Channel<TerminalEvent>, text: string) {
-  channel.onmessage({ type: "output", data: Array.from(new TextEncoder().encode(text)) });
+  channel.onmessage({ type: "output", data: encodeBase64(new TextEncoder().encode(text)) });
 }
 
 export const terminalMock: MockHandlers = {

@@ -4,8 +4,16 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, State};
+
+const READ_BUF_SIZE: usize = 8192;
+const COALESCE_WINDOW: Duration = Duration::from_millis(6);
+const MAX_BATCH_BYTES: usize = 32 * 1024;
+const OUTPUT_QUEUE_CAPACITY: usize = 32;
+const BASE64_TABLE: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
@@ -52,8 +60,178 @@ impl Sessions {
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum TerminalEvent {
-    Output(Vec<u8>),
+    Output(String),
     Exit,
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
+    let mut chunks = input.chunks_exact(3);
+    for chunk in &mut chunks {
+        let n = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | (chunk[2] as u32);
+        out.push(BASE64_TABLE[((n >> 18) & 0x3f) as usize]);
+        out.push(BASE64_TABLE[((n >> 12) & 0x3f) as usize]);
+        out.push(BASE64_TABLE[((n >> 6) & 0x3f) as usize]);
+        out.push(BASE64_TABLE[(n & 0x3f) as usize]);
+    }
+    match chunks.remainder() {
+        [a] => {
+            let n = (*a as u32) << 16;
+            out.push(BASE64_TABLE[((n >> 18) & 0x3f) as usize]);
+            out.push(BASE64_TABLE[((n >> 12) & 0x3f) as usize]);
+            out.push(b'=');
+            out.push(b'=');
+        }
+        [a, b] => {
+            let n = ((*a as u32) << 16) | ((*b as u32) << 8);
+            out.push(BASE64_TABLE[((n >> 18) & 0x3f) as usize]);
+            out.push(BASE64_TABLE[((n >> 12) & 0x3f) as usize]);
+            out.push(BASE64_TABLE[((n >> 6) & 0x3f) as usize]);
+            out.push(b'=');
+        }
+        _ => {}
+    }
+    String::from_utf8(out).expect("base64 output is valid ASCII")
+}
+
+/// 合并高频突发终端输出：空闲后首包立即发送（保持交互键入 0ms 额外延迟），
+/// 突发期间在 `coalesce_window` 内最多合并到 `max_batch_bytes` 后再发出。
+fn pump_output<F>(
+    rx: mpsc::Receiver<Vec<u8>>,
+    coalesce_window: Duration,
+    max_batch_bytes: usize,
+    mut emit: F,
+) -> bool
+where
+    F: FnMut(&[u8]) -> bool,
+{
+    let max_batch_bytes = max_batch_bytes.max(1);
+    let mut batch = Vec::new();
+    let mut last_flush: Option<Instant> = None;
+
+    loop {
+        let first = match rx.recv() {
+            Ok(chunk) => chunk,
+            Err(_) => return true,
+        };
+        if first.is_empty() {
+            continue;
+        }
+        batch.extend_from_slice(&first);
+
+        let now = Instant::now();
+        let was_idle = match last_flush {
+            None => true,
+            Some(prev) => now.saturating_duration_since(prev) >= coalesce_window,
+        };
+
+        if was_idle {
+            loop {
+                if batch.len() >= max_batch_bytes {
+                    break;
+                }
+                match rx.try_recv() {
+                    Ok(chunk) => {
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        if !batch.is_empty() && batch.len() + chunk.len() > max_batch_bytes {
+                            if !emit(&batch) {
+                                return false;
+                            }
+                            batch.clear();
+                            last_flush = Some(Instant::now());
+                            batch.extend_from_slice(&chunk);
+                            break;
+                        }
+                        batch.extend_from_slice(&chunk);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        if !emit(&batch) {
+                            return false;
+                        }
+                        batch.clear();
+                        last_flush = Some(Instant::now());
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        return emit(&batch);
+                    }
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            if batch.len() >= max_batch_bytes {
+                if !emit(&batch) {
+                    return false;
+                }
+                batch.clear();
+                last_flush = Some(Instant::now());
+                continue;
+            }
+        }
+
+        let mut deadline = Instant::now() + coalesce_window;
+        loop {
+            if batch.len() >= max_batch_bytes {
+                if !emit(&batch) {
+                    return false;
+                }
+                batch.clear();
+                last_flush = Some(Instant::now());
+                break;
+            }
+
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                if !emit(&batch) {
+                    return false;
+                }
+                batch.clear();
+                last_flush = Some(Instant::now());
+                break;
+            }
+
+            match rx.recv_timeout(remaining) {
+                Ok(chunk) => {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    if !batch.is_empty() && batch.len() + chunk.len() > max_batch_bytes {
+                        if !emit(&batch) {
+                            return false;
+                        }
+                        batch.clear();
+                        last_flush = Some(Instant::now());
+                        batch.extend_from_slice(&chunk);
+                        deadline = Instant::now() + coalesce_window;
+                    } else {
+                        batch.extend_from_slice(&chunk);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !batch.is_empty() {
+                        if !emit(&batch) {
+                            return false;
+                        }
+                        batch.clear();
+                        last_flush = Some(Instant::now());
+                    }
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if !batch.is_empty() {
+                        return emit(&batch);
+                    }
+                    return true;
+                }
+            }
+        }
+    }
 }
 
 fn size(cols: u16, rows: u16) -> AppResult<PtySize> {
@@ -123,22 +301,29 @@ pub async fn terminal_open(
             finished.remove(&child_id, false);
         });
         let reader_id = id.clone();
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(OUTPUT_QUEUE_CAPACITY);
         std::thread::spawn(move || {
-            let mut buf = [0; 8192];
+            let mut buf = [0; READ_BUF_SIZE];
             while let Ok(count) = reader.read(&mut buf) {
                 if count == 0 {
                     break;
                 }
-                if on_event
-                    .send(TerminalEvent::Output(buf[..count].to_vec()))
-                    .is_err()
-                {
-                    sessions.remove(&reader_id, true);
+                if tx.send(buf[..count].to_vec()).is_err() {
                     break;
                 }
             }
-
-            let _ = on_event.send(TerminalEvent::Exit);
+        });
+        std::thread::spawn(move || {
+            let completed = pump_output(rx, COALESCE_WINDOW, MAX_BATCH_BYTES, |bytes| {
+                on_event
+                    .send(TerminalEvent::Output(encode_base64(bytes)))
+                    .is_ok()
+            });
+            if completed {
+                let _ = on_event.send(TerminalEvent::Exit);
+            } else {
+                sessions.remove(&reader_id, true);
+            }
         });
         Ok(id)
     })
@@ -195,8 +380,171 @@ pub async fn terminal_close(sessions: State<'_, Sessions>, session_id: String) -
 mod tests {
     use super::*;
     use crate::git::testutil::TempRepo;
-    use std::sync::mpsc;
-    use std::time::Duration;
+
+    fn decode_base64_for_test(input: &str) -> Vec<u8> {
+        let bytes = input.as_bytes();
+        assert_eq!(bytes.len() % 4, 0, "base64 length must be multiple of 4");
+        let val = |b: u8| -> u8 {
+            match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => panic!("invalid base64 byte: {b}"),
+            }
+        };
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for chunk in bytes.chunks_exact(4) {
+            let a = val(chunk[0]) as u32;
+            let b = val(chunk[1]) as u32;
+            let c = if chunk[2] == b'=' { 0 } else { val(chunk[2]) as u32 };
+            let d = if chunk[3] == b'=' { 0 } else { val(chunk[3]) as u32 };
+            let n = (a << 18) | (b << 12) | (c << 6) | d;
+            out.push(((n >> 16) & 0xff) as u8);
+            if chunk[2] != b'=' {
+                out.push(((n >> 8) & 0xff) as u8);
+            }
+            if chunk[3] != b'=' {
+                out.push((n & 0xff) as u8);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn encode_base64_matches_rfc4648_and_binary_round_trip() {
+        let vectors = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ];
+        for (plain, expected) in vectors {
+            assert_eq!(encode_base64(plain.as_bytes()), expected);
+        }
+
+        let all_bytes: Vec<u8> = (0u8..=255).collect();
+        assert_eq!(decode_base64_for_test(&encode_base64(&all_bytes)), all_bytes);
+
+        let mixed = b"\x1b[32m\xe4\xb8\xad\xe6\x96\x87\x1b[0m\x00\xff\x80";
+        assert_eq!(decode_base64_for_test(&encode_base64(mixed)), mixed);
+    }
+
+    #[test]
+    fn terminal_event_serializes_base64_output_and_exit() {
+        let output = serde_json::to_value(TerminalEvent::Output(encode_base64(b"hi"))).unwrap();
+        assert_eq!(output, serde_json::json!({ "type": "output", "data": "aGk=" }));
+        let exit = serde_json::to_value(TerminalEvent::Exit).unwrap();
+        assert_eq!(exit, serde_json::json!({ "type": "exit" }));
+    }
+
+    #[test]
+    fn pump_output_flushes_first_idle_chunk_immediately() {
+        let (tx, rx) = mpsc::channel();
+        let (emitted_tx, emitted_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            pump_output(rx, Duration::from_millis(300), MAX_BATCH_BYTES, |bytes| {
+                emitted_tx.send(bytes.to_vec()).is_ok()
+            })
+        });
+
+        let started = Instant::now();
+        tx.send(b"a".to_vec()).unwrap();
+        let first = emitted_rx
+            .recv_timeout(Duration::from_millis(120))
+            .expect("idle chunk should flush without waiting for coalesce window");
+        assert_eq!(first, b"a");
+        assert!(started.elapsed() < Duration::from_millis(200));
+
+        drop(tx);
+        assert!(handle.join().unwrap());
+    }
+
+    #[test]
+    fn pump_output_coalesces_rapid_burst_chunks() {
+        let (tx, rx) = mpsc::channel();
+        let (emitted_tx, emitted_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            pump_output(rx, Duration::from_millis(40), MAX_BATCH_BYTES, |bytes| {
+                emitted_tx.send(bytes.to_vec()).is_ok()
+            })
+        });
+
+        // 首包在空闲态立即发出
+        tx.send(b"head:".to_vec()).unwrap();
+        assert_eq!(
+            emitted_rx.recv_timeout(Duration::from_millis(100)).unwrap(),
+            b"head:"
+        );
+
+        // 突发多包在合并窗口内合并发出
+        let mut expected = Vec::new();
+        for i in 0..10 {
+            let chunk = format!("line-{i}\n").into_bytes();
+            expected.extend_from_slice(&chunk);
+            tx.send(chunk).unwrap();
+        }
+
+        // 等窗口到期再关闭通道，验证不是因为 EOF 才合并
+        let burst = emitted_rx.recv_timeout(Duration::from_millis(200)).unwrap();
+        assert_eq!(burst, expected);
+
+        drop(tx);
+        assert!(handle.join().unwrap());
+        assert!(emitted_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn pump_output_respects_max_batch_bytes_cap() {
+        let (tx, rx) = mpsc::channel();
+        let (emitted_tx, emitted_rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            pump_output(rx, Duration::from_millis(400), 16, |bytes| {
+                emitted_tx.send(bytes.to_vec()).is_ok()
+            })
+        });
+
+        tx.send(b"init".to_vec()).unwrap();
+        assert_eq!(
+            emitted_rx.recv_timeout(Duration::from_millis(100)).unwrap(),
+            b"init"
+        );
+
+        let started = Instant::now();
+        for chunk in [b"111111", b"222222", b"333333", b"444444"] {
+            tx.send(chunk.to_vec()).unwrap();
+        }
+        // 6 + 6 = 12 <= 16，第 3 包会使长度超过 16，立即刷新前 12 字节而不等 400ms
+        let batch1 = emitted_rx
+            .recv_timeout(Duration::from_millis(150))
+            .expect("batch exceeding cap should flush immediately");
+        assert_eq!(batch1, b"111111222222");
+        assert!(started.elapsed() < Duration::from_millis(250));
+
+        drop(tx);
+        let batch2 = emitted_rx.recv_timeout(Duration::from_millis(150)).unwrap();
+        assert_eq!(batch2, b"333333444444");
+        assert!(handle.join().unwrap());
+    }
+
+    #[test]
+    fn pump_output_stops_cleanly_when_emit_fails() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(b"hello".to_vec()).unwrap();
+        tx.send(b"world".to_vec()).unwrap();
+        drop(tx);
+        let mut calls = 0;
+        let completed = pump_output(rx, Duration::from_millis(20), MAX_BATCH_BYTES, |_| {
+            calls += 1;
+            false
+        });
+        assert!(!completed);
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn shells_read_from_their_own_repo_and_close() {
