@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import { notify } from "@/components/ui/toast";
 import { emitRepoChanged } from "@/lib/events";
 import { terminalApi } from "./api";
+import { decodeBase64 } from "./codec";
 
 function theme() {
   const styles = getComputedStyle(document.documentElement);
@@ -46,8 +47,9 @@ export default function TerminalPane({ path, visible, dark }: { path: string; vi
       if (el.clientWidth) fit.fit();
       const session = await terminalApi.open(path, term.cols, term.rows, event => {
         if (disposed) return;
-        if (event.type === "output") term.write(Uint8Array.from(event.data));
-        else {
+        if (event.type === "output") {
+          if (event.data) term.write(decodeBase64(event.data));
+        } else {
           exited = true;
           term.options.disableStdin = true;
           term.writeln("\r\n[终端会话已结束]");

@@ -44,6 +44,7 @@ export interface ProjectsController {
   addFolder: (project: ProjectNode) => Promise<void>;
   removeFolder: (project: ProjectNode, folder: FolderNode) => Promise<void>;
   rescan: () => Promise<void>;
+  rescanFolder: (project: ProjectNode, folder: FolderNode) => Promise<void>;
   copyRepoPath: (repoPath: string) => Promise<void>;
 }
 
@@ -52,10 +53,10 @@ export interface ProjectsController {
  * 渲染见 `ProjectsPanel`。
  *
  * 响应顺序：
- * - 每次修改成功后先做一次本地合并（名称、新增 / 移除的节点），再发起一次带序号的刷新；
+ * - 每次修改成功后直接合并后端返回的权威结果并推进刷新序号，不再触发全量 `projects_list` 重扫；
  * - 只有序号最新的一次 `projects_list` 响应会被应用，晚到的旧快照（例如修改前发起的重新扫描）
  *   直接丢弃，避免把已移除的文件夹 / 已重命名的项目“恢复”回去；
- * - 重命名只合并返回的名称，不用它返回的完整快照覆盖整棵树。
+ * - 重命名只合并返回的名称，后端不重新扫描文件夹；单目录「重新扫描」仅重扫该文件夹。
  */
 export function useProjects(): ProjectsController {
   const { selection, selectRepo } = useAppState();
@@ -67,8 +68,14 @@ export function useProjects(): ProjectsController {
   const projectsRef = useRef(projects);
   const expandedRef = useRef(expanded);
   const selectionRef = useRef(selection);
-  /** 刷新请求序号：只有最新一次的响应可以落地 */
+  /** 单调递增的请求与变更序号 */
+  const seqRef = useRef(0);
+  /** 刷新请求序号：只有序号等于此值的 `projects_list` 响应可以落地 */
   const refreshTicketRef = useRef(0);
+  /** 最近一次已落地的全量 `projects_list` 序号：用于丢弃早于它的单目录重扫响应 */
+  const lastFullRefreshSeqRef = useRef(0);
+  /** 每个文件夹最近一次单目录重扫的请求序号（key: `${projectId}:${folderId}`） */
+  const folderRescanSeqRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     selectionRef.current = selection;
@@ -98,18 +105,30 @@ export function useProjects(): ProjectsController {
     [applyExpanded, selectRepo],
   );
 
+  /** 写入本地变更结果，并使尚未返回的旧 `projects_list` 响应失效 */
+  const commitMutation = useCallback(
+    (list: ProjectNode[]) => {
+      seqRef.current += 1;
+      refreshTicketRef.current = seqRef.current;
+      commit(list);
+    },
+    [commit],
+  );
+
   /**
    * 读取后端并应用最新一次结果。
    * `initial` 只影响错误提示文案（首次加载 vs 后续刷新）。
    */
   const refresh = useCallback(
     async (initial = false) => {
-      const ticket = refreshTicketRef.current + 1;
+      const ticket = seqRef.current + 1;
+      seqRef.current = ticket;
       refreshTicketRef.current = ticket;
 
       try {
         const list = await projectsApi.list();
-        if (ticket !== refreshTicketRef.current) return; // 已有更新的请求，丢弃旧响应
+        if (ticket !== refreshTicketRef.current) return; // 已有更新的请求或本地变更，丢弃旧响应
+        lastFullRefreshSeqRef.current = ticket;
         setError(null);
         // 首次启动（localStorage 里还没有展开状态）默认全部展开
         if (loadExpanded() === null) applyExpanded(collectNodeIds(list));
@@ -148,14 +167,21 @@ export function useProjects(): ProjectsController {
 
     try {
       const project = await projectsApi.create(name);
+      // 首次全量加载尚未成功（仍在加载或曾失败）时，补做一次全量刷新以同步已有项目并退出加载 / 错误态
+      if (lastFullRefreshSeqRef.current === 0) {
+        if (loadExpanded() !== null) {
+          applyExpanded(expandNode(expandedRef.current, project.id));
+        }
+        await refresh();
+        return;
+      }
       // 新建的项目默认展开
       applyExpanded(expandNode(expandedRef.current, project.id));
-      commit([...projectsRef.current, project]);
-      await refresh();
+      commitMutation([...projectsRef.current, project]);
     } catch (err) {
       notify.error(err, "新建项目失败");
     }
-  }, [applyExpanded, commit, refresh]);
+  }, [applyExpanded, commitMutation, refresh]);
 
   const renameProject = useCallback(
     async (project: ProjectNode) => {
@@ -170,14 +196,15 @@ export function useProjects(): ProjectsController {
 
       try {
         const updated = await projectsApi.rename(project.id, name);
-        // 只合并名称，避免用返回的完整快照覆盖刚刚发生的其他修改
-        commit(projectsRef.current.map((item) => (item.id === updated.id ? { ...item, name: updated.name } : item)));
-        await refresh();
+        // 只合并名称，不覆盖本地已扫描的文件夹列表
+        commitMutation(
+          projectsRef.current.map((item) => (item.id === updated.id ? { ...item, name: updated.name } : item)),
+        );
       } catch (err) {
         notify.error(err, "重命名项目失败");
       }
     },
-    [commit, refresh],
+    [commitMutation],
   );
 
   const deleteProject = useCallback(
@@ -192,13 +219,12 @@ export function useProjects(): ProjectsController {
 
       try {
         await projectsApi.remove(project.id);
-        commit(projectsRef.current.filter((item) => item.id !== project.id));
-        await refresh();
+        commitMutation(projectsRef.current.filter((item) => item.id !== project.id));
       } catch (err) {
         notify.error(err, "删除项目失败");
       }
     },
-    [commit, refresh],
+    [commitMutation],
   );
 
   const addFolder = useCallback(
@@ -218,17 +244,16 @@ export function useProjects(): ProjectsController {
         if (folder.repos.length > 0) {
           applyExpanded(expandNode(expandNode(expandedRef.current, project.id), folder.id));
         }
-        commit(
+        commitMutation(
           projectsRef.current.map((item) =>
             item.id === project.id ? { ...item, folders: [...item.folders, folder] } : item,
           ),
         );
-        await refresh();
       } catch (err) {
         notify.error(err, "添加文件夹失败");
       }
     },
-    [applyExpanded, commit, refresh],
+    [applyExpanded, commitMutation],
   );
 
   const removeFolder = useCallback(
@@ -242,24 +267,63 @@ export function useProjects(): ProjectsController {
 
       try {
         await projectsApi.removeFolder(project.id, folder.id);
-        commit(
+        commitMutation(
           projectsRef.current.map((item) =>
             item.id === project.id
               ? { ...item, folders: item.folders.filter((candidate) => candidate.id !== folder.id) }
               : item,
           ),
         );
-        await refresh();
       } catch (err) {
         notify.error(err, "移除文件夹失败");
       }
     },
-    [commit, refresh],
+    [commitMutation],
   );
 
   const rescan = useCallback(async () => {
     await refresh();
   }, [refresh]);
+
+  const rescanFolder = useCallback(
+    async (project: ProjectNode, folder: FolderNode) => {
+      const folderKey = `${project.id}:${folder.id}`;
+      const reqSeq = seqRef.current + 1;
+      seqRef.current = reqSeq;
+      folderRescanSeqRef.current.set(folderKey, reqSeq);
+
+      try {
+        const updated = await projectsApi.rescanFolder(project.id, folder.id);
+        if (folderRescanSeqRef.current.get(folderKey) !== reqSeq) return;
+        if (lastFullRefreshSeqRef.current > reqSeq) return;
+
+        const targetProject = projectsRef.current.find((item) => item.id === project.id);
+        if (!targetProject?.folders.some((candidate) => candidate.id === updated.id)) return;
+
+        // 使早于本次单目录重扫发起的旧全量 `projects_list` 失效，同时不影响更新的全量刷新
+        refreshTicketRef.current = Math.max(refreshTicketRef.current, reqSeq);
+        commit(
+          projectsRef.current.map((item) =>
+            item.id === project.id
+              ? {
+                  ...item,
+                  folders: item.folders.map((candidate) => (candidate.id === updated.id ? updated : candidate)),
+                }
+              : item,
+          ),
+        );
+      } catch (err) {
+        if (folderRescanSeqRef.current.get(folderKey) !== reqSeq) return;
+        if (lastFullRefreshSeqRef.current > reqSeq) return;
+        notify.error(err, "重新扫描文件夹失败");
+      } finally {
+        if (folderRescanSeqRef.current.get(folderKey) === reqSeq) {
+          folderRescanSeqRef.current.delete(folderKey);
+        }
+      }
+    },
+    [commit],
+  );
 
   const copyRepoPath = useCallback(async (repoPath: string) => {
     try {
@@ -283,6 +347,7 @@ export function useProjects(): ProjectsController {
     addFolder,
     removeFolder,
     rescan,
+    rescanFolder,
     copyRepoPath,
   };
 }

@@ -1,11 +1,11 @@
 import { ArrowDownToLine, ArrowUpFromLine, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { IconButton } from "@/components/ui/button";
 import { notify } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { changesApi } from "@/features/changes/api";
-import type { RepoStatus } from "@/features/changes/types";
-import { emitRepoChanged, useRepoChanged } from "@/lib/events";
+import { useRepoStatus } from "@/features/changes/useRepoStatus";
+import { emitRepoChanged } from "@/lib/events";
 
 export interface SyncActionsProps {
   repoPath: string;
@@ -15,27 +15,9 @@ export interface SyncActionsProps {
  * 仓库头部右侧的远程同步入口（Fetch / Pull / Push 与 ahead/behind），Graph 与 Changes 两个视图共用。
  */
 export function SyncActions({ repoPath }: SyncActionsProps) {
-  const [status, setStatus] = useState<RepoStatus | null>(null);
-  const [hasError, setHasError] = useState(false);
+  const { status, error } = useRepoStatus(repoPath);
+  const hasError = error !== null;
   const [syncing, setSyncing] = useState<"fetch" | "pull" | "push" | null>(null);
-
-  const refreshStatus = useCallback(async () => {
-    try {
-      const res = await changesApi.status(repoPath);
-      setStatus(res);
-      setHasError(false);
-    } catch {
-      setHasError(true);
-    }
-  }, [repoPath]);
-
-  useEffect(() => {
-    void refreshStatus();
-  }, [refreshStatus]);
-
-  useRepoChanged(repoPath, () => {
-    void refreshStatus();
-  });
 
   const handleFetch = async () => {
     if (syncing) return;

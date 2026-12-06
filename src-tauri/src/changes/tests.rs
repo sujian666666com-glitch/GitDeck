@@ -3,8 +3,9 @@ use super::diff::get_file_diff;
 use super::operation::{operation_abort, operation_continue};
 use super::remote::{fetch_remote, map_network_error, pull_remote, push_remote};
 use super::stage::{discard_paths, stage_paths, unstage_paths};
-use super::status::{get_repo_status, parse_status_output};
+use super::status::{detect_operation, get_repo_status, parse_status_output};
 use super::types::{ChangeKind, RepoOperation};
+use crate::git::diff::MAX_PATCH_BYTES;
 use crate::git::runner::GitOutput;
 use crate::git::{git, testutil::TempRepo};
 
@@ -415,4 +416,99 @@ fn test_network_error_mapping_categories() {
     // pull conflict
     let err5 = map_network_error(&make_out("CONFLICT (content): Merge conflict in a.txt\nAutomatic merge failed; fix conflicts"), "fail");
     assert!(err5.to_string().contains("拉取完成但产生冲突"));
+}
+
+#[test]
+fn test_detect_operation_via_fs_without_git_spawn() {
+    // 构造仅有 .git 目录的普通目录（非合法 git 仓库，git rev-parse 会失败），验证直接走 std::fs
+    let dir = tempfile::tempdir().unwrap();
+    let dot_git = dir.path().join(".git");
+    std::fs::create_dir(&dot_git).unwrap();
+    assert_eq!(detect_operation(dir.path()), None);
+
+    std::fs::write(dot_git.join("REVERT_HEAD"), "deadbeef\n").unwrap();
+    assert_eq!(detect_operation(dir.path()), Some(RepoOperation::Revert));
+
+    std::fs::write(dot_git.join("CHERRY_PICK_HEAD"), "deadbeef\n").unwrap();
+    assert_eq!(detect_operation(dir.path()), Some(RepoOperation::CherryPick));
+
+    std::fs::write(dot_git.join("MERGE_HEAD"), "deadbeef\n").unwrap();
+    assert_eq!(detect_operation(dir.path()), Some(RepoOperation::Merge));
+
+    std::fs::create_dir(dot_git.join("rebase-merge")).unwrap();
+    assert_eq!(detect_operation(dir.path()), Some(RepoOperation::Rebase));
+
+    std::fs::create_dir(dot_git.join("rebase-apply")).unwrap();
+    std::fs::write(dot_git.join("rebase-apply").join("applying"), "").unwrap();
+    assert_eq!(detect_operation(dir.path()), Some(RepoOperation::Am));
+}
+
+#[test]
+fn test_detect_operation_gitdir_file_relative_and_absolute() {
+    let root = tempfile::tempdir().unwrap();
+    let real_git_dir = root.path().join("modules").join("sub");
+    std::fs::create_dir_all(&real_git_dir).unwrap();
+    std::fs::write(real_git_dir.join("CHERRY_PICK_HEAD"), "deadbeef\n").unwrap();
+
+    // 相对路径 gitdir（submodule 形式）
+    let rel_repo = root.path().join("work").join("sub");
+    std::fs::create_dir_all(&rel_repo).unwrap();
+    std::fs::write(rel_repo.join(".git"), "gitdir: ../../modules/sub\n").unwrap();
+    assert_eq!(detect_operation(&rel_repo), Some(RepoOperation::CherryPick));
+
+    // 绝对路径 gitdir（linked worktree 形式）
+    let abs_repo = root.path().join("wt");
+    std::fs::create_dir_all(&abs_repo).unwrap();
+    std::fs::write(
+        abs_repo.join(".git"),
+        format!("gitdir: {}\r\n", real_git_dir.display()),
+    )
+    .unwrap();
+    assert_eq!(detect_operation(&abs_repo), Some(RepoOperation::CherryPick));
+}
+
+#[test]
+fn test_detect_operation_worktree_and_subdir_fallback() {
+    let repo = TempRepo::new();
+    repo.write("sub/file.txt", "base\n");
+    repo.commit_all("init");
+
+    // 创建真实 git worktree
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt_path = wt_parent.path().join("linked-wt");
+    repo.git(&["worktree", "add", "-b", "wt-branch", wt_path.to_str().unwrap()]);
+    assert_eq!(detect_operation(&wt_path), None);
+
+    // 在主仓库子目录中触发回退到 git rev-parse --git-path
+    std::fs::write(repo.path().join(".git").join("MERGE_HEAD"), "deadbeef\n").unwrap();
+    assert_eq!(detect_operation(&repo.path().join("sub")), Some(RepoOperation::Merge));
+    // linked worktree 有独立 gitdir，不应受主仓库 MERGE_HEAD 影响
+    assert_eq!(detect_operation(&wt_path), None);
+}
+
+#[test]
+fn test_file_diff_large_file_truncated_with_stdout_limit() {
+    let repo = TempRepo::new();
+    let repo_path = repo.path().to_str().unwrap();
+
+    // 生成超过 MAX_PATCH_BYTES 的含中文多字节 UTF-8 行
+    let line = "这是一行用于测试超大 Diff 截断逻辑的中文内容 0123456789abcdef\n";
+    let large_content = line.repeat(MAX_PATCH_BYTES / line.len() + 200);
+    assert!(large_content.len() > MAX_PATCH_BYTES + 8192);
+
+    // 未跟踪超大文件
+    repo.write("large_untracked.txt", &large_content);
+    let diff_untracked = get_file_diff(repo_path, "large_untracked.txt", false).unwrap();
+    assert!(!diff_untracked.binary);
+    assert!(diff_untracked.truncated);
+    assert!(diff_untracked.patch.len() <= MAX_PATCH_BYTES);
+    assert!(diff_untracked.patch.ends_with('\n'));
+
+    // 已暂存超大文件
+    stage_paths(repo_path, &["large_untracked.txt".into()]).unwrap();
+    let diff_staged = get_file_diff(repo_path, "large_untracked.txt", true).unwrap();
+    assert!(!diff_staged.binary);
+    assert!(diff_staged.truncated);
+    assert!(diff_staged.patch.len() <= MAX_PATCH_BYTES);
+    assert!(diff_staged.patch.ends_with('\n'));
 }

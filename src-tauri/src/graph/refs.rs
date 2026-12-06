@@ -9,19 +9,23 @@ const HEADS: &str = "refs/heads/";
 const REMOTES: &str = "refs/remotes/";
 const TAGS: &str = "refs/tags/";
 
-pub(super) fn head(repo: &Path) -> AppResult<HeadInfo> {
+fn symbolic_head_branch(repo: &Path) -> AppResult<Option<String>> {
     let symbolic = git(repo)
         .args(["symbolic-ref", "--quiet", "HEAD"])
         .output()?;
-    let branch = match symbolic.code {
-        Some(0) => symbolic
+    match symbolic.code {
+        Some(0) => Ok(symbolic
             .stdout_text()
             .trim()
             .strip_prefix(HEADS)
-            .map(str::to_owned),
-        Some(1) => None,
-        _ => return Err(git_error("读取当前分支失败", &symbolic)),
-    };
+            .map(str::to_owned)),
+        Some(1) => Ok(None),
+        _ => Err(git_error("读取当前分支失败", &symbolic)),
+    }
+}
+
+pub(super) fn head(repo: &Path) -> AppResult<HeadInfo> {
+    let branch = symbolic_head_branch(repo)?;
     let hash = resolve_commit(repo, "HEAD")?;
     Ok(HeadInfo {
         detached: branch.is_none() && hash.is_some(),
@@ -69,7 +73,31 @@ pub(super) fn git_error(message: &str, out: &GitOutput) -> AppError {
 }
 
 pub(super) fn repo_refs(repo: &Path) -> AppResult<RepoRefs> {
-    read_refs(repo, head(repo)?, true)
+    let branch = symbolic_head_branch(repo)?;
+    let head_info = match branch {
+        Some(name) => HeadInfo {
+            branch: Some(name),
+            hash: None,
+            detached: false,
+        },
+        None => {
+            let hash = resolve_commit(repo, "HEAD")?;
+            HeadInfo {
+                detached: hash.is_some(),
+                branch: None,
+                hash,
+            }
+        }
+    };
+    let mut refs = read_refs(repo, head_info, true)?;
+    if refs.head.branch.is_some() {
+        refs.head.hash = refs
+            .locals
+            .iter()
+            .find(|local| local.is_current)
+            .map(|local| local.hash.clone());
+    }
+    Ok(refs)
 }
 
 pub(super) fn labels_by_hash(

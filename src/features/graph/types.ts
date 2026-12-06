@@ -36,6 +36,7 @@ export interface CommitQuery {
   filter: BranchFilter;
   skip: number;
   limit: number;
+  omitRefs?: boolean;
 }
 
 export interface CommitPage {

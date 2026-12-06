@@ -38,6 +38,7 @@ pub fn run() {
             projects::commands::projects_delete,
             projects::commands::projects_add_folder,
             projects::commands::projects_remove_folder,
+            projects::commands::projects_rescan_folder,
 
             // ── Git Graph（graph）──
             graph::commands::graph_commits,

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use super::types::{ChangeKind, RepoOperation, RepoStatus, StatusFile};
 use crate::error::AppResult;
 use crate::git::git;
@@ -174,7 +174,57 @@ pub fn parse_status_output(bytes: &[u8]) -> ParsedStatus {
     }
 }
 
-pub fn detect_operation(repo_path: &Path) -> Option<RepoOperation> {
+/// 优先通过文件系统直接解析 `.git` 目录（普通仓库、worktree、submodule），
+/// 避免在常规状态轮询中额外拉起 `git rev-parse` 子进程。
+fn resolve_git_dir(repo_path: &Path) -> Option<PathBuf> {
+    if std::env::var_os("GIT_DIR").is_some() {
+        return None;
+    }
+    let dot_git = repo_path.join(".git");
+    let meta = std::fs::metadata(&dot_git).ok()?;
+    if meta.is_dir() {
+        return Some(dot_git);
+    }
+    if meta.is_file() {
+        let content = std::fs::read_to_string(&dot_git).ok()?;
+        let first_line = content.lines().next()?;
+        let raw_dir = first_line
+            .strip_prefix("gitdir:")?
+            .trim_start()
+            .trim_end_matches('\r');
+        if raw_dir.is_empty() {
+            return None;
+        }
+        let path = Path::new(raw_dir);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            repo_path.join(path)
+        };
+        if resolved.is_dir() {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+fn detect_operation_in_git_dir(git_dir: &Path) -> Option<RepoOperation> {
+    if git_dir.join("rebase-apply").join("applying").exists() {
+        Some(RepoOperation::Am)
+    } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+        Some(RepoOperation::Rebase)
+    } else if git_dir.join("MERGE_HEAD").exists() {
+        Some(RepoOperation::Merge)
+    } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
+        Some(RepoOperation::CherryPick)
+    } else if git_dir.join("REVERT_HEAD").exists() {
+        Some(RepoOperation::Revert)
+    } else {
+        None
+    }
+}
+
+fn detect_operation_via_git(repo_path: &Path) -> Option<RepoOperation> {
     let out = git(repo_path)
         .args([
             "rev-parse",
@@ -223,6 +273,13 @@ pub fn detect_operation(repo_path: &Path) -> Option<RepoOperation> {
     }
 }
 
+pub fn detect_operation(repo_path: &Path) -> Option<RepoOperation> {
+    if let Some(git_dir) = resolve_git_dir(repo_path) {
+        return detect_operation_in_git_dir(&git_dir);
+    }
+    detect_operation_via_git(repo_path)
+}
+
 pub fn check_has_remote(repo_path: &Path) -> bool {
     git(repo_path)
         .args(["remote"])
@@ -246,7 +303,7 @@ pub fn get_repo_status(repo_path: &str) -> AppResult<RepoStatus> {
 
     let parsed = parse_status_output(&bytes);
     let operation = detect_operation(path);
-    let has_remote = check_has_remote(path);
+    let has_remote = parsed.upstream.is_some() || check_has_remote(path);
 
     Ok(RepoStatus {
         branch: parsed.branch,

@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   remove: vi.fn(),
   addFolder: vi.fn(),
   removeFolder: vi.fn(),
+  rescanFolder: vi.fn(),
 }));
 
 vi.mock("./api", () => ({ projectsApi: api }));
@@ -237,14 +238,12 @@ describe("ProjectsPanel", () => {
     await waitFor(() => expect(screen.getByTestId("selection").textContent).toBe("none"));
   });
 
-  it("新建项目后出现在树中并默认展开", async () => {
+  it("新建项目后出现在树中并默认展开，不触发额外全量重扫", async () => {
     api.create.mockResolvedValue({ id: "p3", name: "新项目", folders: [] });
 
     renderPanel();
     await screen.findByText("AgentFlow");
 
-    // 新建成功后的刷新会返回包含新项目的树
-    api.list.mockResolvedValue([...structuredClone(PROJECTS), { id: "p3", name: "新项目", folders: [] }]);
     fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
     const input = await screen.findByRole("textbox");
     fireEvent.change(input, { target: { value: "新项目" } });
@@ -252,10 +251,42 @@ describe("ProjectsPanel", () => {
 
     expect(await screen.findByText("新项目")).toBeTruthy();
     expect(api.create).toHaveBeenCalledWith("新项目");
+    expect(api.list).toHaveBeenCalledTimes(1);
     // 新项目与 SWClaw 都还没有文件夹，各显示一行「添加文件夹」
     expect(screen.getAllByText("添加文件夹")).toHaveLength(2);
     const stored = JSON.parse(localStorage.getItem("gitdeck.projects.expanded") ?? "[]");
     expect(stored).toContain("p3");
+  });
+
+  it("点击文件夹的「重新扫描」仅重扫该文件夹并更新其仓库列表", async () => {
+    api.rescanFolder.mockResolvedValue({
+      id: "f1",
+      path: "/code/backend",
+      name: "backend",
+      exists: true,
+      isRepo: false,
+      truncated: false,
+      repos: [
+        { path: "/code/backend/casdoor", name: "casdoor" },
+        { path: "/code/backend/sso", name: "sso" },
+        { path: "/code/backend/gateway", name: "gateway" },
+      ],
+    });
+
+    renderPanel();
+    await screen.findByText("backend");
+
+    const folderRow = screen.getByText("backend").closest("div");
+    expect(folderRow).toBeTruthy();
+    const more = within(folderRow as HTMLElement).getByRole("button", { name: "更多操作" });
+
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByText("重新扫描"));
+
+    expect(await screen.findByText("gateway")).toBeTruthy();
+    expect(api.rescanFolder).toHaveBeenCalledWith("p1", "f1");
+    expect(api.list).toHaveBeenCalledTimes(1);
   });
 
   it("读取失败时显示错误与重试", async () => {
