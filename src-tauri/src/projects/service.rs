@@ -9,7 +9,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::thread;
 
 use super::config::{self, StoredFolder, StoredProject};
 use super::paths;
@@ -19,6 +21,9 @@ use crate::error::{AppError, AppResult};
 
 /// 项目名最大字符数
 pub const MAX_NAME_CHARS: usize = 64;
+
+/// 并行扫描文件夹的最大线程数（控制并发 I/O，避免占满系统线程或磁盘队列）
+const MAX_SCAN_THREADS: usize = 8;
 
 static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -36,10 +41,25 @@ fn with_lock<T>(f: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
 
 /* ───────── 读取 ───────── */
 
-/// 读取配置并扫描每个文件夹中的仓库（扫描在锁外）
+/// 读取配置并并行扫描每个文件夹中的仓库（扫描在锁外，保持原有项目与文件夹顺序）
 pub fn list(config_path: &Path) -> AppResult<Vec<ProjectNode>> {
     let config = with_lock(|| config::load(config_path))?;
-    Ok(config.projects.iter().map(build_project).collect())
+    let flat_folders: Vec<&StoredFolder> = config
+        .projects
+        .iter()
+        .flat_map(|project| project.folders.iter())
+        .collect();
+    let mut scanned = scan_folders_parallel(&flat_folders).into_iter();
+    let projects = config
+        .projects
+        .into_iter()
+        .map(|project| {
+            let count = project.folders.len();
+            let folders = scanned.by_ref().take(count).collect();
+            ProjectNode { id: project.id, name: project.name, folders }
+        })
+        .collect();
+    Ok(projects)
 }
 
 /* ───────── 项目 ───────── */
@@ -53,11 +73,12 @@ pub fn create(config_path: &Path, name: &str) -> AppResult<ProjectNode> {
         config::save(config_path, &config)?;
         Ok(project)
     })?;
-    Ok(build_project(&project))
+    Ok(ProjectNode { id: project.id, name: project.name, folders: Vec::new() })
 }
 
+/// 重命名项目（只更新配置，不重新扫描文件夹，返回的 `folders` 为空）
 pub fn rename(config_path: &Path, project_id: &str, name: &str) -> AppResult<ProjectNode> {
-    let project = with_lock(|| {
+    let (id, name) = with_lock(|| {
         let name = validate_name(name)?;
         let mut config = config::load(config_path)?;
         let project = config
@@ -66,11 +87,11 @@ pub fn rename(config_path: &Path, project_id: &str, name: &str) -> AppResult<Pro
             .find(|project| project.id == project_id)
             .ok_or_else(|| AppError::NotFound("项目不存在".into()))?;
         project.name = name;
-        let project = project.clone();
+        let result = (project.id.clone(), project.name.clone());
         config::save(config_path, &config)?;
-        Ok(project)
+        Ok(result)
     })?;
-    Ok(build_project(&project))
+    Ok(ProjectNode { id, name, folders: Vec::new() })
 }
 
 pub fn delete(config_path: &Path, project_id: &str) -> AppResult<()> {
@@ -132,6 +153,25 @@ pub fn remove_folder(config_path: &Path, project_id: &str, folder_id: &str) -> A
     })
 }
 
+/// 重新扫描指定项目下的单个文件夹（锁内查找配置，锁外扫描磁盘）
+pub fn rescan_folder(config_path: &Path, project_id: &str, folder_id: &str) -> AppResult<FolderNode> {
+    let folder = with_lock(|| {
+        let config = config::load(config_path)?;
+        let project = config
+            .projects
+            .iter()
+            .find(|project| project.id == project_id)
+            .ok_or_else(|| AppError::NotFound("项目不存在".into()))?;
+        project
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound("文件夹不存在".into()))
+    })?;
+    Ok(build_folder(&folder))
+}
+
 /* ───────── 内部辅助 ───────── */
 
 fn new_id() -> String {
@@ -174,12 +214,56 @@ fn same_path(stored: &str, candidate: &Path) -> bool {
     }
 }
 
-fn build_project(project: &StoredProject) -> ProjectNode {
-    ProjectNode {
-        id: project.id.clone(),
-        name: project.name.clone(),
-        folders: project.folders.iter().map(build_folder).collect(),
+/// 并发扫描多个文件夹，结果严格保持与输入切片一致的顺序。
+fn scan_folders_parallel(folders: &[&StoredFolder]) -> Vec<FolderNode> {
+    if folders.is_empty() {
+        return Vec::new();
     }
+    if folders.len() == 1 {
+        return vec![build_folder(folders[0])];
+    }
+
+    let max_workers = thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .min(MAX_SCAN_THREADS);
+    let worker_count = folders.len().min(max_workers);
+    if worker_count <= 1 {
+        return folders.iter().map(|folder| build_folder(folder)).collect();
+    }
+
+    let next_index = AtomicUsize::new(0);
+    let mut ordered: Vec<Option<FolderNode>> = vec![None; folders.len()];
+    let run_worker = || {
+        let mut local = Vec::new();
+        loop {
+            let idx = next_index.fetch_add(1, Ordering::Relaxed);
+            if idx >= folders.len() {
+                break;
+            }
+            local.push((idx, build_folder(folders[idx])));
+        }
+        local
+    };
+
+    thread::scope(|scope| {
+        let handles: Vec<_> = (1..worker_count).map(|_| scope.spawn(run_worker)).collect();
+
+        for (idx, node) in run_worker() {
+            ordered[idx] = Some(node);
+        }
+
+        for handle in handles {
+            for (idx, node) in handle.join().expect("folder scan worker panicked") {
+                ordered[idx] = Some(node);
+            }
+        }
+    });
+
+    ordered
+        .into_iter()
+        .map(|slot| slot.expect("every folder must be scanned"))
+        .collect()
 }
 
 /// 扫描单个文件夹（锁外调用）
@@ -489,5 +573,139 @@ mod tests {
 
         let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["version"], 1);
+    }
+
+    #[test]
+    fn list_scans_many_folders_in_parallel_preserving_order() {
+        let f = Fixture::new();
+        let path = f.config();
+
+        let pa = create(&path, "Alpha").unwrap();
+        let pb = create(&path, "Beta-Empty").unwrap();
+        let pc = create(&path, "Gamma").unwrap();
+
+        let mut expected_a = Vec::new();
+        for index in 0..6 {
+            let name = format!("a-dir-{index:02}");
+            let dir = if index == 2 {
+                f.repo(&name)
+            } else {
+                let dir = f.folder(&name);
+                if index != 4 {
+                    init_repo(&dir.join(format!("repo-{index}")));
+                }
+                dir
+            };
+            let added = add_folder(&path, &pa.id, dir.to_str().unwrap()).unwrap();
+            expected_a.push((added.id, name, dir));
+        }
+        // 删除其中一个文件夹，验证并发扫描下缺失目录也能按原顺序返回
+        fs::remove_dir_all(&expected_a[5].2).unwrap();
+
+        let mut expected_c = Vec::new();
+        for index in 0..6 {
+            let name = format!("c-dir-{index:02}");
+            let dir = f.folder(&name);
+            init_repo(&dir.join(format!("svc-{index}")));
+            let added = add_folder(&path, &pc.id, dir.to_str().unwrap()).unwrap();
+            expected_c.push((added.id, name));
+        }
+
+        let listed = list(&path).unwrap();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].id, pa.id);
+        assert_eq!(listed[1].id, pb.id);
+        assert_eq!(listed[2].id, pc.id);
+
+        assert_eq!(listed[0].folders.len(), 6);
+        assert!(listed[1].folders.is_empty());
+        assert_eq!(listed[2].folders.len(), 6);
+
+        for (index, (id, name, _)) in expected_a.iter().enumerate() {
+            let folder = &listed[0].folders[index];
+            assert_eq!(&folder.id, id);
+            assert_eq!(&folder.name, name);
+            match index {
+                2 => {
+                    assert!(folder.exists);
+                    assert!(folder.is_repo);
+                    assert_eq!(repo_paths(folder), vec![name.clone()]);
+                }
+                4 => {
+                    assert!(folder.exists);
+                    assert!(!folder.is_repo);
+                    assert!(folder.repos.is_empty());
+                }
+                5 => {
+                    assert!(!folder.exists);
+                    assert!(!folder.is_repo);
+                    assert!(folder.repos.is_empty());
+                }
+                _ => {
+                    assert!(folder.exists);
+                    assert!(!folder.is_repo);
+                    assert_eq!(repo_paths(folder), vec![format!("repo-{index}")]);
+                }
+            }
+        }
+
+        for (index, (id, name)) in expected_c.iter().enumerate() {
+            let folder = &listed[2].folders[index];
+            assert_eq!(&folder.id, id);
+            assert_eq!(&folder.name, name);
+            assert!(folder.exists);
+            assert_eq!(repo_paths(folder), vec![format!("svc-{index}")]);
+        }
+    }
+
+    #[test]
+    fn rename_does_not_scan_folders_and_preserves_them_in_config() {
+        let f = Fixture::new();
+        let path = f.config();
+        let project = create(&path, "OldName").unwrap();
+        let dir = f.folder("workspace");
+        init_repo(&dir.join("app"));
+        let folder = add_folder(&path, &project.id, dir.to_str().unwrap()).unwrap();
+
+        let renamed = rename(&path, &project.id, "  NewName  ").unwrap();
+        assert_eq!(renamed.id, project.id);
+        assert_eq!(renamed.name, "NewName");
+        assert!(renamed.folders.is_empty(), "重命名不应扫描并返回文件夹");
+
+        let listed = list(&path).unwrap();
+        assert_eq!(listed[0].name, "NewName");
+        assert_eq!(listed[0].folders.len(), 1);
+        assert_eq!(listed[0].folders[0].id, folder.id);
+        assert_eq!(repo_paths(&listed[0].folders[0]), vec!["app"]);
+    }
+
+    #[test]
+    fn rescan_folder_updates_single_folder_and_validates_ids() {
+        let f = Fixture::new();
+        let path = f.config();
+        let project = create(&path, "P").unwrap();
+        let dir = f.folder("work");
+        init_repo(&dir.join("alpha"));
+
+        let added = add_folder(&path, &project.id, dir.to_str().unwrap()).unwrap();
+        assert_eq!(repo_paths(&added), vec!["alpha"]);
+
+        // 目录中新增仓库后，单目录重扫应立即发现
+        init_repo(&dir.join("beta"));
+        let rescanned = rescan_folder(&path, &project.id, &added.id).unwrap();
+        assert_eq!(rescanned.id, added.id);
+        assert_eq!(rescanned.name, "work");
+        assert!(rescanned.exists);
+        assert_eq!(repo_paths(&rescanned), vec!["alpha", "beta"]);
+
+        // 目录被删除后，单目录重扫返回 exists=false
+        fs::remove_dir_all(&dir).unwrap();
+        let missing = rescan_folder(&path, &project.id, &added.id).unwrap();
+        assert!(!missing.exists);
+        assert!(missing.repos.is_empty());
+
+        // 不存在的项目 / 文件夹返回 NotFound
+        assert!(matches!(rescan_folder(&path, "nope", &added.id), Err(AppError::NotFound(_))));
+        assert!(matches!(rescan_folder(&path, &project.id, "nope"), Err(AppError::NotFound(_))));
     }
 }

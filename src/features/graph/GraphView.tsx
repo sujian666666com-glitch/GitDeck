@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, CircleAlert, Cloud, Copy, Filter, GitBranch, GitGraph, Plus, RefreshCw, Tag } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState, Spinner } from "@/components/ui/feedback";
 import {
@@ -40,6 +40,10 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const previewRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    previewRef.current = preview;
+  }, [preview]);
   const lastDetail = useRef<{ repoPath: string; hash: string; request: Promise<CommitDetail> } | null>(null);
   const history = useCommitHistory(repoPath, active, scrollRef);
   const actions = useBranchActions(repoPath);
@@ -63,7 +67,7 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
     if (lastIndex >= 0 && lastIndex >= commits.length - 30) loadNext();
   }, [active, commits.length, history.failure, history.loading, history.page?.hasMore, lastIndex]);
 
-  function loadDetail(hash: string) {
+  const loadDetail = useCallback((hash: string) => {
     if (lastDetail.current?.repoPath === repoPath && lastDetail.current.hash === hash) return lastDetail.current.request;
     const request = graphApi.commitDetail(repoPath, hash);
     lastDetail.current = { repoPath, hash, request };
@@ -71,13 +75,31 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
       if (lastDetail.current?.request === request) lastDetail.current = null;
     });
     return request;
-  }
+  }, [repoPath]);
 
-  function copyMessage(hash: string) {
+  const copyMessage = useCallback((hash: string) => {
     const message = loadDetail(hash)
       .then(({ subject, body }) => [subject, body].filter(Boolean).join("\n\n"));
     void copyText(message, "提交信息");
-  }
+  }, [loadDetail]);
+
+  const handlePreviewChange = useCallback((hash: string, open: boolean) => {
+    setPreview((current) => (open ? hash : current === hash ? null : current));
+  }, []);
+
+  const handleSelect = useCallback((hash: string, trigger: HTMLButtonElement) => {
+    triggerRef.current = trigger;
+    previewRef.current = null;
+    setPreview(null);
+    setSelected(hash);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (previewRef.current !== null) {
+      previewRef.current = null;
+      setPreview(null);
+    }
+  }, []);
 
   function closeDrawer() {
     setSelected(null);
@@ -100,7 +122,7 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
         </div>
       </div>
 
-      <div ref={scrollRef} onScroll={() => setPreview(null)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none]">
+      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none]">
         {commits.length > 0 ? (
           <>
             <div role="list" aria-label="提交历史" className="relative" style={{ height: virtualList.getTotalSize() }}>
@@ -115,16 +137,12 @@ export function GraphView({ repoPath, active }: GraphViewProps) {
                     top={start}
                     selected={selected === commit.hash}
                     previewOpen={active && selected !== commit.hash && !dialog && preview === commit.hash}
-                    onPreviewChange={open => setPreview(current => open ? commit.hash : current === commit.hash ? null : current)}
+                    onPreviewChange={handlePreviewChange}
                     loadDetail={loadDetail}
                     refs={history.refs}
                     actions={actions}
-                    select={(trigger) => {
-                      triggerRef.current = trigger;
-                      setPreview(null);
-                      setSelected(commit.hash);
-                    }}
-                    copyMessage={() => copyMessage(commit.hash)}
+                    select={handleSelect}
+                    copyMessage={copyMessage}
                   />
                 );
               })}
@@ -227,17 +245,17 @@ interface CommitRowProps {
   top: number;
   selected: boolean;
   previewOpen: boolean;
-  onPreviewChange: (open: boolean) => void;
+  onPreviewChange: (hash: string, open: boolean) => void;
   loadDetail: (hash: string) => Promise<CommitDetail>;
   refs: RepoRefs | null;
   actions: BranchActions;
-  select: (trigger: HTMLButtonElement) => void;
-  copyMessage: () => void;
+  select: (hash: string, trigger: HTMLButtonElement) => void;
+  copyMessage: (hash: string) => void;
 }
 
-function CommitRow({ commit, row, laneWidth, top, selected, previewOpen, onPreviewChange, loadDetail, refs, actions, select, copyMessage }: CommitRowProps) {
+const CommitRow = memo(function CommitRow({ commit, row, laneWidth, top, selected, previewOpen, onPreviewChange, loadDetail, refs, actions, select, copyMessage }: CommitRowProps) {
   return (
-    <ContextMenu onOpenChange={open => { if (open) onPreviewChange(false); }}>
+    <ContextMenu onOpenChange={(open) => { if (open) onPreviewChange(commit.hash, false); }}>
       <ContextMenuTrigger asChild>
         <div
           role="listitem"
@@ -247,13 +265,13 @@ function CommitRow({ commit, row, laneWidth, top, selected, previewOpen, onPrevi
           )}
           style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}
         >
-          <HoverCard.Root open={previewOpen} onOpenChange={onPreviewChange} openDelay={450} closeDelay={120}>
+          <HoverCard.Root open={previewOpen} onOpenChange={(open) => onPreviewChange(commit.hash, open)} openDelay={450} closeDelay={120}>
             <HoverCard.Trigger asChild>
               <button
                 type="button"
                 aria-current={selected || undefined}
                 className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
-                onClick={(event) => select(event.currentTarget)}
+                onClick={(event) => select(commit.hash, event.currentTarget)}
               >
                 <LaneGraphic row={row} width={laneWidth} />
                 <span className="truncate pr-2 text-[13px] text-ink">{commit.subject || "（无标题）"}</span>
@@ -269,13 +287,13 @@ function CommitRow({ commit, row, laneWidth, top, selected, previewOpen, onPrevi
         <ContextMenuItem icon={<Plus />} disabled={actions.busy} onSelect={() => actions.openCreate(commit.hash, `提交 ${commit.shortHash}`)}>基于此提交创建分支…</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem icon={<Copy />} onSelect={() => void copyText(commit.hash, "提交哈希")}>复制提交哈希</ContextMenuItem>
-        <ContextMenuItem icon={<Copy />} onSelect={copyMessage}>复制提交信息</ContextMenuItem>
+        <ContextMenuItem icon={<Copy />} onSelect={() => copyMessage(commit.hash)}>复制提交信息</ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+});
 
-function LaneGraphic({ row, width }: { row: GraphRow; width: number }) {
+const LaneGraphic = memo(function LaneGraphic({ row, width }: { row: GraphRow; width: number }) {
   const x = (lane: number) => LANE_PADDING + lane * LANE_SPACING;
   return (
     <svg aria-hidden="true" className="shrink-0 overflow-hidden" width={width} height={ROW_HEIGHT}>
@@ -291,4 +309,4 @@ function LaneGraphic({ row, width }: { row: GraphRow; width: number }) {
       {row.lane < VISIBLE_LANES && <circle cx={x(row.lane)} cy={ROW_HEIGHT / 2} r={4.5} className={laneTextColors[row.color]} fill="currentColor" />}
     </svg>
   );
-}
+});

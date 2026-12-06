@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { call } from "@/lib/tauri";
 
-export type TerminalEvent = { type: "output"; data: number[] } | { type: "exit" };
+export type TerminalEvent = { type: "output"; data: string } | { type: "exit" };
 
 export const terminalApi = {
   open(repoPath: string, cols: number, rows: number, receive: (event: TerminalEvent) => void) {

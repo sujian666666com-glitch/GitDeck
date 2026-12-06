@@ -112,7 +112,8 @@ export const projectsMock: MockHandlers = {
   projects_rename: ({ projectId, name }: { projectId: string; name: string }) => {
     const project = findProject(projectId);
     project.name = validateName(name);
-    return clone(project);
+    // 与真实后端一致：重命名不重新扫描文件夹，只返回更新后的项目元信息
+    return { id: project.id, name: project.name, folders: [] };
   },
 
   projects_delete: ({ projectId }: { projectId: string }) => {
@@ -139,6 +140,15 @@ export const projectsMock: MockHandlers = {
     if (!project.folders.some((folder) => folder.id === folderId)) mockError("notFound", "文件夹不存在");
     project.folders = project.folders.filter((folder) => folder.id !== folderId);
     return null;
+  },
+
+  projects_rescan_folder: ({ projectId, folderId }: { projectId: string; folderId: string }) => {
+    const project = findProject(projectId);
+    const index = project.folders.findIndex((folder) => folder.id === folderId);
+    if (index === -1) mockError("notFound", "文件夹不存在");
+    const updated = folderNode(folderId, project.folders[index].path);
+    project.folders[index] = updated;
+    return clone(updated);
   },
 
   // 覆盖 src/mock/index.ts 里的默认实现：依次返回示例目录，方便预览「添加文件夹」

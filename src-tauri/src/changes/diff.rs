@@ -20,12 +20,17 @@ pub fn get_file_diff(repo_path: &str, path: &str, staged: bool) -> AppResult<Fil
             ])
             .output()?
             .success();
-    let cmd = git(repo).args(["--literal-pathspecs", "diff"]);
+    let cmd = git(repo)
+        .args(["--literal-pathspecs", "diff"])
+        .stdout_limit(crate::git::diff::MAX_PATCH_BYTES + 4096);
     let raw = read_patch(cmd, path, None, staged, untracked)?;
-    let old_path = raw.split(|&b| b == b'\n').find_map(|line| {
-        let name = line.strip_prefix(b"rename from ")?;
-        String::from_utf8(name.strip_suffix(b"\r").unwrap_or(name).to_vec()).ok()
-    });
+    let old_path = raw
+        .split(|&b| b == b'\n')
+        .take_while(|line| !line.starts_with(b"@@ "))
+        .find_map(|line| {
+            let name = line.strip_prefix(b"rename from ")?;
+            String::from_utf8(name.strip_suffix(b"\r").unwrap_or(name).to_vec()).ok()
+        });
     Ok(FileDiff::from_patch(path, old_path, &raw))
 }
 
