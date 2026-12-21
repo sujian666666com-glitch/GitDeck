@@ -12,6 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS 4](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Rust](https://img.shields.io/badge/Rust-Backend-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 [界面预览](#-界面预览) · [核心能力](#-核心能力) · [系统架构](#-系统架构) · [快速开始](#-快速开始) · [相关文档](#-相关文档)
 
@@ -146,3 +147,9 @@ git push origin refs/tags/v0.11.0
 - [界面设计说明](docs/ui-design.md) — 界面原型转写与交互细节
 - [仓库终端与应用设置设计](docs/design/0001-仓库终端与应用设置.md) — 内置终端与主题/快捷键设计文档
 - [开发约定](AGENTS.md) — 目录结构、模块边界、前后端契约与测试规范
+
+---
+
+## 📄 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

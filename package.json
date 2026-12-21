@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.10.0",
   "description": "极简桌面 Git 管理工具",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

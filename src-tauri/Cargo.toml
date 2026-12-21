@@ -3,6 +3,7 @@ name = "gitdeck"
 version = "0.10.0"
 description = "极简桌面 Git 管理工具"
 authors = ["GitDeck"]
+license = "MIT"
 edition = "2021"
 
 [lib]
